@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -10,23 +12,35 @@ import (
 )
 
 func mountReplication(r chi.Router, s *store.Store) {
-	r.Get("/sync", func(w http.ResponseWriter, req *http.Request) {
-		changes, err := s.Changes(req.Context())
-		if err != nil {
-			httpx.Fail(w, 500, "Не удалось прочитать журнал")
-			return
-		}
-		httpx.Write(w, 200, changes)
-	})
 	r.Post("/sync", func(w http.ResponseWriter, req *http.Request) {
-		var changes []store.Change
-		if !httpx.Read(w, req, &changes) {
-			return
-		}
-		if err := s.Merge(req.Context(), changes); err != nil {
-			httpx.Fail(w, 409, "Не удалось применить изменения: "+err.Error())
-			return
-		}
-		httpx.Write(w, 200, map[string]bool{"ok": true})
+		exchangeReplication(w, req, s)
 	})
+}
+
+func exchangeReplication(w http.ResponseWriter, r *http.Request, s *store.Store) {
+	var request store.ReplicationRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, store.ReplicationWireLimit))
+	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF {
+		httpx.Fail(w, 400, "Некорректный пакет репликации")
+		return
+	}
+	if err := s.ApplyReplication(r.Context(), request.Page); err != nil {
+		httpx.Fail(w, 409, err.Error())
+		return
+	}
+	have, err := s.ReplicationVector(r.Context())
+	if err != nil {
+		httpx.Fail(w, 500, err.Error())
+		return
+	}
+	page, err := s.ReplicationChanges(r.Context(), request.Have)
+	if err != nil {
+		httpx.Fail(w, 500, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(store.ReplicationRequest{Have: have, Page: page})
 }

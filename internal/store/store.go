@@ -123,6 +123,10 @@ CREATE TABLE IF NOT EXISTS template_order (
 		db.Close()
 		return nil, err
 	}
+	if err := result.initOperationLog(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return result, nil
 }
 

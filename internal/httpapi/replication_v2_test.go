@@ -1,0 +1,87 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"vpnpanel/internal/store"
+)
+
+func TestIncrementalExchangeRetriesLostAcknowledgment(t *testing.T) {
+	open := func(name string) *store.Store {
+		t.Helper()
+		s, err := store.Open(filepath.Join(t.TempDir(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.DB.Close() })
+		return s
+	}
+	a, b := open("a.db"), open("b.db")
+	if _, err := a.DB.Exec("INSERT INTO templates VALUES('a','Sample','client','{}')"); err != nil {
+		t.Fatal(err)
+	}
+	have, err := b.ReplicationVector(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := a.ReplicationChanges(t.Context(), have)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientHave, err := a.ReplicationVector(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	mountReplication(router, b)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	post := func(message store.ReplicationRequest) store.ReplicationRequest {
+		t.Helper()
+		body, err := json.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/sync", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var reply store.ReplicationRequest
+		if err = json.NewDecoder(response.Body).Decode(&reply); err != nil || response.StatusCode != 200 {
+			t.Fatalf("HTTP %d: %v", response.StatusCode, err)
+		}
+		return reply
+	}
+	message := store.ReplicationRequest{Have: clientHave, Page: page}
+	_ = post(message)
+	reply := post(message)
+	if len(reply.Page.Operations) == 0 {
+		t.Fatal("receiver's local identity should be missing on sender")
+	}
+	if err = a.ApplyReplication(t.Context(), reply.Page); err != nil {
+		t.Fatal(err)
+	}
+	now, err := a.ReplicationVector(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle := post(store.ReplicationRequest{Have: now})
+	if len(idle.Page.Operations) != 0 || idle.Page.Snapshot != nil {
+		t.Fatalf("idle exchange sent data: %+v", idle.Page)
+	}
+	templates, err := b.Templates(t.Context())
+	if err != nil || len(templates) != 1 || templates[0].ID != "a" {
+		t.Fatalf("retry changed materialized data: %+v %v", templates, err)
+	}
+}
