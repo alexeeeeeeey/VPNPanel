@@ -8,6 +8,11 @@ import (
 	"syscall"
 )
 
+func bootID() string {
+	id, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(id))
+}
+
 func networkCounters(active []net.Interface) map[string][2]uint64 {
 	result := make(map[string][2]uint64)
 	data, err := os.ReadFile("/proc/net/dev")

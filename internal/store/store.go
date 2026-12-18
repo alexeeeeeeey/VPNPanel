@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS templates (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('client','server')), body TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS provider_quota (
+ id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS subscription_settings (
  id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL
 );

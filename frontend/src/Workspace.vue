@@ -6,6 +6,8 @@ import { useRoute } from 'vue-router'
 import Subscriptions from './Subscriptions.vue'
 import Servers from './Servers.vue'
 import NodeMetrics from './NodeMetrics.vue'
+import ProviderQuota from './ProviderQuota.vue'
+import { xrayStates, type ProviderQuota as Quota, type QuotaSettings } from './providerQuota'
 import UsageHistory from './UsageHistory.vue'
 import JsonEditor from './JsonEditor.vue'
 import PanelVariables from './PanelVariables.vue'
@@ -60,7 +62,7 @@ const userDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyl
 const trafficSize = (bytes: number) => new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 3 }).format(bytes / 1024 ** 3) + ' ГиБ'
 const route = useRoute()
 const tab = computed(() => route.name as 'overview' | 'configs' | 'users' | 'subscriptions' | 'servers')
-type NodeStatus = { node_id: string; node_name: string; hostname: string; interfaces: { name: string; addresses: string[] }[]; disk_free: number; disk_total: number; sampled_at: number; rx: number | null; tx: number | null; cores: number; version: string; uptime: number; cpu: number | null; memory: number | null; memory_total: number }
+type NodeStatus = { provider_quota?: Quota; xray_state: string; node_id: string; node_name: string; hostname: string; interfaces: { name: string; addresses: string[] }[]; disk_free: number; disk_total: number; sampled_at: number; rx: number | null; tx: number | null; cores: number; version: string; uptime: number; cpu: number | null; memory: number | null; memory_total: number }
 const node = computed(() => nodeStates.value[selectedNode.value]?.status)
 const expanded = ref(false)
 const showVariables = ref(true)
@@ -101,11 +103,20 @@ type MetricSample = Pick<NodeStatus, 'sampled_at' | 'cpu' | 'memory' | 'rx' | 't
 const samplesHistory = computed(() => nodeStates.value[selectedNode.value]?.history ?? [])
 let metricsTimer: ReturnType<typeof setTimeout>
 let disposed = false
+async function saveQuota(settings: QuotaSettings) {
+  const target = selectedNode.value
+  const quota = await api<Quota>('/provider-quota', 'PUT', settings, target)
+  const status = nodeStates.value[target]?.status
+  if (status) status.provider_quota = quota
+}
 async function pollStatus() {
   now.value = Date.now()
   await Promise.all(nodes.value.map(async id => {
     try {
+      const before = nodeStates.value[id]?.status?.provider_quota
       const { history, ...status } = await api<NodeStatus & { history: MetricSample[] }>('/status', 'GET', undefined, id)
+      const current = nodeStates.value[id]?.status?.provider_quota
+      if (current && current !== before) status.provider_quota = current
       const previousVersion = nodeStates.value[id]?.status?.version
       nodeStates.value[id] = { online: true, status, history: history ?? [] }
       if (id === 'local' && previousVersion && previousVersion !== status.version) {
@@ -359,7 +370,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             </div>
             <dl>
               <div><dt>VPNPanel</dt><dd>{{ node?.version || '—' }}</dd></div>
-              <div><dt>Xray</dt><dd>Нет данных</dd></div>
+              <div><dt>Xray</dt><dd>{{ node && online ? xrayStates[node.xray_state] || 'Нет данных' : '—' }}</dd></div>
               <div><dt>Время работы панели</dt><dd>{{ uptime }}</dd></div>
               <div><dt>Хранилище панели</dt><dd>{{ node?.disk_total ? ((node.disk_total - node.disk_free) / 1024 ** 3).toFixed(1) + ' / ' + (node.disk_total / 1024 ** 3).toFixed(1) + ' ГиБ' : '—' }}</dd></div>
               <div><dt>Логические ЦП</dt><dd>{{ node?.cores ?? '—' }}</dd></div>
@@ -372,6 +383,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
               </div>
             </dl>
           </section>
+          <ProviderQuota v-if="node?.provider_quota" :key="selectedNode" :quota="node.provider_quota" :online="!!online" :save="saveQuota" />
           <NodeMetrics :samples="samplesHistory" :online="online" :memory-total="node?.memory_total ?? 0" />
           <UsageHistory class="panel traffic" :nodes="trafficNodes" />
         </template>

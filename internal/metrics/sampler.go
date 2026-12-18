@@ -49,7 +49,7 @@ type metricSample struct {
 	TX        *float64 `json:"tx"`
 }
 
-func NewSampler(ctx context.Context, storagePath string, s *store.Store) func() map[string]any {
+func NewSampler(ctx context.Context, storagePath string, s *store.Store, meter *ProviderMeter) func() map[string]any {
 	started := time.Now()
 	var mu sync.Mutex
 	var previousIdle, previousTotal uint64
@@ -62,7 +62,7 @@ func NewSampler(ctx context.Context, storagePath string, s *store.Store) func() 
 	collect := func() {
 		identity, _ := s.Identity()
 		addresses, active := interfaces()
-		counters := networkCounters(active)
+		counters := meter.sample(ctx, active)
 		now := time.Now()
 		var rx, tx *float64
 		if elapsed := now.Sub(previousSample).Seconds(); previousNetwork != nil && elapsed > 0 {

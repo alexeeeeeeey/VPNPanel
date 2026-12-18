@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -17,8 +18,12 @@ import (
 )
 
 func testRoutes(ctx context.Context, s *store.Store) *chi.Mux {
-	return New(Dependencies{Store: s, Subscriptions: subscription.Start(ctx, s),
-		Sample: metrics.NewSampler(ctx, ".", s), Runtime: xray.NewRuntime(), Collector: &xray.Collector{},
+	meter, err := metrics.NewProviderMeter(s.DB, false)
+	if err != nil {
+		panic(err)
+	}
+	return New(Dependencies{Store: s, Provider: meter, Subscriptions: subscription.Start(ctx, s),
+		Sample: metrics.NewSampler(ctx, ".", s, meter), Runtime: xray.NewRuntime(), Collector: &xray.Collector{},
 		Context: ctx, Updater: update.New("0.1.0-dev", "")})
 }
 
@@ -57,5 +62,42 @@ func TestTrafficPeriods(t *testing.T) {
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &series) != nil || len(series.Points) != count || len(series.Nodes) != 1 {
 			t.Fatalf("invalid response for %q: status %d, points %d", period, w.Code, len(series.Points))
 		}
+	}
+}
+
+func TestProviderQuotaAPI(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	router := testRoutes(t.Context(), s)
+	put := func(body string, want int) metrics.ProviderStatus {
+		t.Helper()
+		r := httptest.NewRequest("PUT", "/api/provider-quota", strings.NewReader(body))
+		r.Header.Set("X-Panel-Request", "1")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("unexpected response %d: %s", w.Code, w.Body.String())
+		}
+		var status metrics.ProviderStatus
+		if want == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return status
+	}
+	put(`{"direction":"tx","limit_bytes":-1}`, 400)
+	put(`{"direction":"both","limit_bytes":50,"reset_day":32}`, 400)
+	put(`{"direction":"rx","limit_bytes":50,"used_bytes":-2}`, 400)
+	status := put(`{"direction":"both","limit_bytes":50,"used_bytes":51,"reset_day":15}`, 200)
+	if !status.Blocked || status.Used != 51 || status.ResetDay != 15 {
+		t.Fatalf("invalid status: %+v", status)
+	}
+	status = put(`{"direction":"tx","limit_bytes":50,"used_bytes":0}`, 200)
+	if status.Blocked || status.Used != 0 {
+		t.Fatalf("reset failed: %+v", status)
 	}
 }

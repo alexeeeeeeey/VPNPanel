@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { xrayStates } from './providerQuota'
 import Notice from './Notice.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
@@ -24,7 +25,7 @@ async function refresh() {
   const result = await request<{ template_id: string; missing: string[]; error?: string }>('assignment')
   if (!busy.value) selected.value = result.template_id
   const runtime = await request<{ state: string; error?: string }>('runtime')
-  status.value = ({ running: 'Xray работает', waiting: 'Ожидает переменные', unassigned: '', error: 'Ошибка Xray', not_configured: 'Xray не подключён' } as Record<string, string>)[runtime.state] || ''
+  status.value = runtime.state === 'unassigned' ? '' : 'Xray — ' + (xrayStates[runtime.state] || 'Нет данных')
   error.value = runtime.error || result.error || ''
 }
 async function save() {

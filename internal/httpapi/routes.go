@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"vpnpanel/internal/httpx"
+	"vpnpanel/internal/metrics"
 	"vpnpanel/internal/store"
 	"vpnpanel/internal/subscription"
 	"vpnpanel/internal/update"
@@ -16,6 +17,7 @@ import (
 
 type Dependencies struct {
 	Store         *store.Store
+	Provider      *metrics.ProviderMeter
 	Subscriptions *subscription.Service
 	Sample        func() map[string]any
 	Updater       *update.Manager
@@ -48,7 +50,13 @@ func New(deps Dependencies) *chi.Mux {
 		mountTemplateOrder(r, s)
 		mountActivity(r, s)
 		mountSubscriptions(r, deps.Subscriptions)
-		r.Get("/status", func(w http.ResponseWriter, req *http.Request) { httpx.Write(w, 200, deps.Sample()) })
+		r.Get("/status", func(w http.ResponseWriter, req *http.Request) {
+			status := deps.Sample()
+			status["provider_quota"] = deps.Provider.Status()
+			status["xray_state"] = deps.Runtime.Status().State
+			httpx.Write(w, 200, status)
+		})
+		mountProviderQuota(r, deps.Provider)
 		r.Get("/runtime", func(w http.ResponseWriter, req *http.Request) { httpx.Write(w, 200, deps.Runtime.Status()) })
 		r.Get("/usage-status", func(w http.ResponseWriter, req *http.Request) { httpx.Write(w, 200, deps.Collector.Status()) })
 		mountUpdates(deps.Context, r, deps.Updater)

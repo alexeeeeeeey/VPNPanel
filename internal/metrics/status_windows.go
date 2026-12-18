@@ -7,26 +7,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var getIfEntry = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetIfEntry")
-
-// MIB_IFROW contains 32-bit byte counters on Windows.
-type interfaceRow struct {
-	name                                                                 [256]uint16
-	index, kind, mtu, speed, addressLength                               uint32
-	address                                                              [8]byte
-	admin, operational, lastChange                                       uint32
-	inBytes, inUnicast, inMulticast, inDiscards, inErrors, inUnknown     uint32
-	outBytes, outUnicast, outMulticast, outDiscards, outErrors, outQueue uint32
-	descriptionLength                                                    uint32
-	description                                                          [256]byte
-}
+func bootID() string { return "" }
 
 func networkCounters(active []net.Interface) map[string][2]uint64 {
 	result := make(map[string][2]uint64)
 	for _, iface := range active {
-		row := interfaceRow{index: uint32(iface.Index)}
-		if code, _, _ := getIfEntry.Call(uintptr(unsafe.Pointer(&row))); code == 0 {
-			result[iface.Name] = [2]uint64{uint64(row.inBytes), uint64(row.outBytes)}
+		row := windows.MibIfRow2{InterfaceIndex: uint32(iface.Index)}
+		if windows.GetIfEntry2Ex(0, &row) == nil {
+			result[iface.Name] = [2]uint64{row.InOctets, row.OutOctets}
 		}
 	}
 	return result

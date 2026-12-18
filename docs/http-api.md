@@ -23,11 +23,24 @@
 | `GET /nodes`, `POST /nodes` | Список узлов и добавление подключения |
 | `PUT /nodes/{id}`, `DELETE /nodes/{id}` | Изменить или удалить подключение; `PUT /nodes/local` задаёт своё имя и URL |
 | `/nodes/{id}/{endpoint}` | Переслать разрешённый запрос соседу |
-| `GET /status` | Метрики, идентичность и версия панели |
+| `GET /status` | Метрики, идентичность, версия панели, состояние Xray и счётчик провайдера |
+| `GET /provider-quota`, `PUT /provider-quota` | Прочитать и настроить [лимит узла](metrics.md) |
 | `GET /update`, `GET /update-status`, `POST /update` | Проверка релиза, чтение состояния и запуск установки |
 | `POST /sync` | Принять и выдать страницу репликации |
 
 Форматы полей и поведение описаны у компонентов: [пользователи](users.md), [шаблоны](templates.md), [Xray](xray.md), [подписки](subscriptions.md), [узлы](nodes.md), [обновления](updates.md) и [репликация](replication.md).
+
+### Лимит провайдера
+
+`GET /api/provider-quota` и поле `provider_quota` в `GET /api/status` возвращают настройки, фактический расход `used_bytes`, время начала учёта `since` в секундах Unix, список доступных интерфейсов `interfaces`, ошибку учёта `error` и признаки достижения лимита `blocked` и управления Xray `managed`. Текущее состояние процесса доступно как `xray_state` в статусе узла.
+
+Пример тела `PUT /api/provider-quota` для исходящего трафика с ежемесячным сбросом первого числа по Москве и ручной коррекцией расхода
+
+```json
+{"limit_bytes":2000000000000,"used_bytes":350000000000,"direction":"tx","interface":"eth0","reset_day":1}
+```
+
+`limit_bytes` и `direction` обязательны. Нулевой лимит отключает остановку. Варианты направления — `rx`, `tx` или `both`. Пустой `interface` соответствует всем активным интерфейсам без loopback. `reset_day` принимает 0 для ручного сброса или число от 1 до 31. Без `used_bytes` сохраняется накопленный расход. Для обнуления передайте `used_bytes: 0`. Ответ возвращает обновлённое состояние.
 
 ### График расхода
 
@@ -41,9 +54,9 @@
 
 | Метод | Разрешённые пути |
 | --- | --- |
-| GET | `status`, `state`, `update`, `update-status`, `variables`, `assignment`, `runtime` |
+| GET | `status`, `state`, `update`, `update-status`, `variables`, `assignment`, `runtime`, `provider-quota` |
 | POST | `templates`, `render`, `sync`, `update` |
-| PUT | `variables`, `assignment` |
+| PUT | `variables`, `assignment`, `provider-quota` |
 
 Этот же список применяется к прокси `/api/nodes/{id}/{endpoint}`. Прокси убирает cookie и входящий Authorization браузера и устанавливает Bearer из записи соседа. Статус доступности в интерфейсе зависит от ответа этого маршрута. Запросы выдачи подписок обслуживаются [отдельным HTTP-сервером](subscriptions.md).
 

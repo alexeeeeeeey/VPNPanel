@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"vpnpanel/internal/assignment"
+	"vpnpanel/internal/metrics"
 	"vpnpanel/internal/store"
 )
 
@@ -35,7 +36,7 @@ func NewRuntime() *Runtime {
 	return &Runtime{status: Status{State: "not_configured", Missing: []string{}}}
 }
 
-func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir string, collector *Collector) {
+func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir string, collector *Collector, meter *metrics.ProviderMeter) {
 	releaseThread := bindXraySupervisor()
 	defer releaseThread()
 	var process *exec.Cmd
@@ -72,6 +73,10 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 			}
 		}
 		switch {
+		case binary != "" && meter.Blocked():
+			stop()
+			status.State = "quota_exceeded"
+			status.Error = ""
 		case state.TemplateID == "" && state.Error != "":
 			status.State = "error"
 		case state.TemplateID == "":
@@ -94,9 +99,12 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 				} else {
 					previousPath := activePath
 					stop()
-					if ctx.Err() != nil {
+					if ctx.Err() != nil || meter.Blocked() {
 						_ = os.Remove(path)
-						return
+						if ctx.Err() != nil {
+							return
+						}
+						continue
 					}
 					// stop collects the last counters before terminating the child.
 					command := exec.Command(binary, "run", "-config", path)
@@ -125,6 +133,7 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 		select {
 		case <-ctx.Done():
 			return
+		case <-meter.Changed():
 		case <-ticker.C:
 		}
 	}

@@ -111,11 +111,16 @@ func main() {
 		log.Fatal(err)
 	}
 	updater := update.New(buildinfo.Version, executable)
-	sample := metrics.NewSampler(ctx, filepath.Dir(*dbPath), s)
+	meter, err := metrics.NewProviderMeter(s.DB, *xrayBinary != "")
+	if err != nil {
+		log.Fatalf("provider quota: %v", err)
+	}
+	sample := metrics.NewSampler(ctx, filepath.Dir(*dbPath), s, meter)
 	r := httpapi.New(httpapi.Dependencies{
 		Store:         s,
 		Subscriptions: subscriptions,
 		Sample:        sample,
+		Provider:      meter,
 		Updater:       updater,
 		Context:       ctx,
 		Runtime:       runtime,
@@ -127,7 +132,7 @@ func main() {
 		log.Fatal(err)
 	}
 	workers.Go(func() {
-		runtime.Run(ctx, s, *xrayBinary, filepath.Join(filepath.Dir(*dbPath), "runtime"), collector)
+		runtime.Run(ctx, s, *xrayBinary, filepath.Join(filepath.Dir(*dbPath), "runtime"), collector, meter)
 	})
 	workers.Go(func() { collector.Run(ctx, s) })
 	workers.Go(func() { cluster.Run(ctx, s) })
