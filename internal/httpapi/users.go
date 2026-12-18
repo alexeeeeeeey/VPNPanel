@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/rand"
+	"math/big"
 	"net/http"
 	"strings"
 	"time"
@@ -14,6 +16,19 @@ import (
 )
 
 const maxLimitedBytes = 1<<53 - 1
+
+const subIDError = "Sub ID должен содержать ровно 16 символов из a-z и 0-9"
+
+func newSubID() (string, error) {
+	// Sample the entire 16-digit base-36 space uniformly, including leading zeroes.
+	limit := new(big.Int).Exp(big.NewInt(36), big.NewInt(16), nil)
+	n, err := rand.Int(rand.Reader, limit)
+	if err != nil {
+		return "", err
+	}
+	id := n.Text(36)
+	return strings.Repeat("0", 16-len(id)) + id, nil
+}
 
 func mountUsers(r chi.Router, s *store.Store) {
 	r.Post("/users", func(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +47,12 @@ func mountUsers(r chi.Router, s *store.Store) {
 			return
 		}
 		if body.SubID == "" {
-			body.SubID = store.UUID()
+			generated, err := newSubID()
+			if err != nil {
+				httpx.Fail(w, 500, "Не удалось создать Sub ID")
+				return
+			}
+			body.SubID = generated
 		}
 		if body.ExpiresAt < 0 || body.ExpiresAt > 253402300799 {
 			httpx.Fail(w, 400, "Некорректный срок действия")
@@ -43,7 +63,7 @@ func mountUsers(r chi.Router, s *store.Store) {
 			return
 		}
 		if !validation.SubID.MatchString(body.SubID) {
-			httpx.Fail(w, 400, "sub_id: от 1 до 128 букв латиницы, цифр, дефисов или подчёркиваний")
+			httpx.Fail(w, 400, subIDError)
 			return
 		}
 		u := config.User{ID: store.UUID(), Name: body.Name, UUID: store.UUID(), LimitedUUID: store.UUID(), Enabled: true, SubID: body.SubID, ExpiresAt: body.ExpiresAt, CreatedAt: time.Now().Unix(), LimitedBytes: body.LimitedBytes}
@@ -95,8 +115,11 @@ func mountUsers(r chi.Router, s *store.Store) {
 				return
 			}
 		}
+		if body.SubID != nil && !validation.SubID.MatchString(*body.SubID) {
+			httpx.Fail(w, 400, subIDError)
+			return
+		}
 		if (body.Name == nil && body.Enabled == nil && body.SubID == nil && body.ExpiresAt == nil && body.LimitedBytes == nil && !body.ResetMain && !body.ResetLimited) ||
-			(body.SubID != nil && !validation.SubID.MatchString(*body.SubID)) ||
 			(body.LimitedBytes != nil && (*body.LimitedBytes < 0 || *body.LimitedBytes > maxLimitedBytes)) ||
 			(body.ExpiresAt != nil && (*body.ExpiresAt < 0 || *body.ExpiresAt > 253402300799)) {
 			httpx.Fail(w, 400, "Некорректные настройки пользователя")

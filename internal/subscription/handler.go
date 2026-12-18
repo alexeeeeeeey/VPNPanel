@@ -19,7 +19,8 @@ func (sub *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	settings := sub.settings
 	sub.mu.Unlock()
 	id, ok := strings.CutPrefix(r.URL.Path, settings.Path+"/")
-	if !settings.Enabled || !ok || !validation.SubID.MatchString(id) || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+	// Previously issued links may contain UUIDs or custom path segments.
+	if !settings.Enabled || !ok || !validation.PathSegment.MatchString(id) || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		http.NotFound(w, r)
 		return
 	}

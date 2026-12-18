@@ -163,7 +163,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			}
 			err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&identity)
 			response.Body.Close()
-			if response.StatusCode != 200 || err != nil || !validation.SubID.MatchString(identity.ID) || len(identity.ID) != 36 {
+			if response.StatusCode != 200 || err != nil || !validation.PathSegment.MatchString(identity.ID) || len(identity.ID) != 36 {
 				httpx.Fail(w, 502, "Узел не передал свой UUID")
 				return
 			}

@@ -33,13 +33,25 @@ func TestUserTemplateWorkflow(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	var user config.User
-	if err := json.Unmarshal(request("POST", "/api/users", `{"name":"Петя","sub_id":"legacy123abc456xy"}`, 201), &user); err != nil {
+	if err := json.Unmarshal(request("POST", "/api/users", `{"name":"Петя","sub_id":"r6k9pkd93pjix9gz"}`, 201), &user); err != nil {
 		t.Fatal(err)
 	}
 	if user.UUID == user.LimitedUUID || len(user.UUID) != 36 || len(user.LimitedUUID) != 36 {
 		t.Fatal("expected two distinct UUIDs")
 	}
-	request("POST", "/api/users", `{"name":"Дубликат","sub_id":"legacy123abc456xy"}`, 409)
+	request("POST", "/api/users", `{"name":"Дубликат","sub_id":"r6k9pkd93pjix9gz"}`, 409)
+	for _, invalid := range []string{"r6k9pkd93pjix9g", "r6k9pkd93pjix9gzz", "R6k9pkd93pjix9gz", "r6k9pkd93pjix9g-", "r6k9pkd93pjix9g_", "r6k9pkd93pjix9gя"} {
+		request("POST", "/api/users", `{"name":"Иван","sub_id":"`+invalid+`"}`, 400)
+		request("PATCH", "/api/users/"+user.ID, `{"sub_id":"`+invalid+`"}`, 400)
+	}
+	var generated config.User
+	if err := json.Unmarshal(request("POST", "/api/users", `{"name":"Иван"}`, 201), &generated); err != nil {
+		t.Fatal(err)
+	}
+	if len(generated.SubID) != 16 || strings.Trim(generated.SubID, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
+		t.Fatal("invalid generated Sub ID")
+	}
+	request("DELETE", "/api/users/"+generated.ID, "", 200)
 	request("PUT", "/api/variables", `{"body":"{\"PUBLIC_PORT\":443}"}`, 200)
 	request("PUT", "/api/variables", `{"body":"{\"UUID\":\"overridden\"}"}`, 400)
 	request("POST", "/api/templates", `{"name":"CDN","kind":"client","body":"{\"id\":\"&UUID_LIMITED\",\"port\":\"&PUBLIC_PORT\"}"}`, 200)
