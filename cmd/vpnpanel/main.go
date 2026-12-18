@@ -104,7 +104,7 @@ func main() {
 	var workers sync.WaitGroup
 	defer func() { stop(); workers.Wait() }()
 	runtime := xray.NewRuntime()
-	collector := &xray.Collector{}
+	collector := xray.NewCollector(*xrayBinary, *xrayAPI)
 	subscriptions := subscription.Start(ctx, s)
 	executable, err := os.Executable()
 	if err != nil {
@@ -126,8 +126,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	workers.Go(func() { runtime.Run(ctx, s, *xrayBinary, filepath.Join(filepath.Dir(*dbPath), "runtime")) })
-	workers.Go(func() { collector.Run(ctx, s, *xrayBinary, *xrayAPI) })
+	workers.Go(func() {
+		runtime.Run(ctx, s, *xrayBinary, filepath.Join(filepath.Dir(*dbPath), "runtime"), collector)
+	})
+	workers.Go(func() { collector.Run(ctx, s) })
 	workers.Go(func() { cluster.Run(ctx, s) })
 	workers.Go(func() { updater.Run(ctx) })
 	srv := &http.Server{

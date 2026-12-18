@@ -31,11 +31,14 @@ type State struct {
 func ActiveConfig(ctx context.Context, s *store.Store) (State, []byte) {
 	state := State{Missing: []string{}}
 	err := s.DB.QueryRowContext(ctx, "SELECT template_id FROM node_config WHERE id=1").Scan(&state.TemplateID)
-	if errors.Is(err, sql.ErrNoRows) || state.TemplateID == "" {
+	if errors.Is(err, sql.ErrNoRows) {
 		return state, nil
 	}
 	if err != nil {
 		state.Error = "Не удалось прочитать назначение"
+		return state, nil
+	}
+	if state.TemplateID == "" {
 		return state, nil
 	}
 	var body, kind string

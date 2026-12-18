@@ -25,7 +25,9 @@ func activityID(parts ...string) string {
 }
 
 func (s *Store) initActivity() error {
-	_, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS xray_usage(
+	_, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS xray_last_batch(
+singleton INTEGER PRIMARY KEY CHECK(singleton=1), batch_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS xray_usage(
 id TEXT PRIMARY KEY,node_id TEXT NOT NULL,user_id TEXT NOT NULL,period TEXT NOT NULL,
 main_up INTEGER NOT NULL,main_down INTEGER NOT NULL,limited_up INTEGER NOT NULL,limited_down INTEGER NOT NULL,
 last_seen_at INTEGER NOT NULL,sampled_at INTEGER NOT NULL);
@@ -55,7 +57,19 @@ type IPObservation struct {
 }
 
 func (s *Store) AddTraffic(ctx context.Context, at time.Time, deltas []TrafficDelta, ips []IPObservation) error {
-	identity, err := s.Identity()
+	return s.addTraffic(ctx, at, deltas, ips, "")
+}
+
+// The collector retries its last batch before resetting counters again.
+func (s *Store) AddTrafficBatch(ctx context.Context, at time.Time, deltas []TrafficDelta, batchID string) error {
+	if batchID == "" {
+		return fmt.Errorf("empty traffic batch ID")
+	}
+	return s.addTraffic(ctx, at, deltas, nil, batchID)
+}
+
+func (s *Store) addTraffic(ctx context.Context, at time.Time, deltas []TrafficDelta, ips []IPObservation, batchID string) error {
+	identity, err := s.identity(ctx)
 	if err != nil {
 		return err
 	}
@@ -64,6 +78,16 @@ func (s *Store) AddTraffic(ctx context.Context, at time.Time, deltas []TrafficDe
 		return err
 	}
 	defer tx.Rollback()
+	if batchID != "" {
+		result, err := tx.ExecContext(ctx, `INSERT INTO xray_last_batch VALUES(1,?)
+ON CONFLICT(singleton) DO UPDATE SET batch_id=excluded.batch_id WHERE batch_id<>excluded.batch_id`, batchID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+	}
 	period := BillingPeriod(at)
 	for _, delta := range deltas {
 		if delta.MainUp < 0 || delta.MainDown < 0 || delta.LimitedUp < 0 || delta.LimitedDown < 0 {
@@ -109,7 +133,7 @@ type SubscriptionDevice struct {
 }
 
 func (s *Store) RecordSubscription(ctx context.Context, userID string, at time.Time, device SubscriptionDevice) error {
-	identity, err := s.Identity()
+	identity, err := s.identity(ctx)
 	if err != nil {
 		return err
 	}

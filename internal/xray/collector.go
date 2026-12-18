@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -13,11 +14,20 @@ import (
 	"vpnpanel/internal/store"
 )
 
+type trafficBatch struct {
+	id     string
+	at     time.Time
+	deltas []store.TrafficDelta
+}
+
 type Collector struct {
-	mu          sync.Mutex
-	LastPoll    int64  `json:"last_poll"`
-	Error       string `json:"error"`
-	OnlineError string `json:"online_error"`
+	binary, address string
+	pollMu          sync.Mutex
+	pending         *trafficBatch
+	mu              sync.Mutex
+	LastPoll        int64  `json:"last_poll"`
+	Error           string `json:"error"`
+	OnlineError     string `json:"online_error"`
 }
 
 type UsageStatus struct {
@@ -31,6 +41,7 @@ func (collector *Collector) Status() UsageStatus {
 	defer collector.mu.Unlock()
 	return UsageStatus{collector.LastPoll, collector.Error, collector.OnlineError}
 }
+
 func xrayJSON(ctx context.Context, binary, address, command string, args ...string) ([]byte, error) {
 	query, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
@@ -41,10 +52,12 @@ func xrayJSON(ctx context.Context, binary, address, command string, args ...stri
 	}
 	return output, nil
 }
+
 func emailUser(email string) (string, string, bool) {
 	id, credential, found := strings.Cut(email, ".")
 	return id, credential, found && (credential == "main" || credential == "limited")
 }
+
 func counterValue(raw json.RawMessage) (int64, error) {
 	// Protobuf JSON omits scalar fields whose value is zero.
 	if len(raw) == 0 {
@@ -64,19 +77,42 @@ func counterValue(raw json.RawMessage) (int64, error) {
 	}
 	return value, nil
 }
-func collectTraffic(ctx context.Context, s *store.Store, binary, address string) (string, error) {
+
+func NewCollector(binary, address string) *Collector {
+	if binary == "" {
+		binary = "xray"
+	}
+	return &Collector{binary: binary, address: address}
+}
+
+func (c *Collector) flush(ctx context.Context, s *store.Store) error {
+	batch := c.pending
+	if batch == nil {
+		return nil
+	}
+	if err := s.AddTrafficBatch(ctx, batch.at, batch.deltas, batch.id); err != nil {
+		return err
+	}
+	c.pending = nil
+	return nil
+}
+
+func (c *Collector) collectCounters(ctx context.Context, s *store.Store) (map[string]*store.TrafficDelta, error) {
+	if err := c.flush(ctx, s); err != nil {
+		return nil, err
+	}
 	users, err := s.Users(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	deltas := map[string]*store.TrafficDelta{}
 	observed := map[string]bool{}
 	for _, user := range users {
 		deltas[user.ID] = &store.TrafficDelta{UserID: user.ID}
 	}
-	output, err := xrayJSON(ctx, binary, address, "statsquery", "-pattern", "user>>>", "-reset")
+	output, err := xrayJSON(ctx, c.binary, c.address, "statsquery", "-pattern", "user>>>", "-reset")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var response struct {
 		Stat []struct {
@@ -85,7 +121,7 @@ func collectTraffic(ctx context.Context, s *store.Store, binary, address string)
 		}
 	}
 	if err = json.Unmarshal(output, &response); err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, stat := range response.Stat {
 		parts := strings.Split(stat.Name, ">>>")
@@ -98,7 +134,7 @@ func collectTraffic(ctx context.Context, s *store.Store, binary, address string)
 		}
 		value, err := counterValue(stat.Value)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		observed[id] = true
 		delta := deltas[id]
@@ -120,10 +156,33 @@ func collectTraffic(ctx context.Context, s *store.Store, binary, address string)
 			list = append(list, *delta)
 		}
 	}
-	if err = s.AddTraffic(ctx, time.Now(), list, nil); err != nil {
+	if len(list) > 0 {
+		c.pending = &trafficBatch{id: store.UUID(), at: time.Now(), deltas: list}
+		if err = c.flush(ctx, s); err != nil {
+			return nil, err
+		}
+	}
+	return deltas, nil
+}
+
+func (c *Collector) poll(ctx context.Context, s *store.Store) (string, error) {
+	c.pollMu.Lock()
+	if ctx.Err() != nil {
+		c.pollMu.Unlock()
+		return "", ctx.Err()
+	}
+	// Once the reset starts, finish reading and saving its response even during shutdown.
+	counters, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	deltas, err := c.collectCounters(counters, s)
+	cancel()
+	c.pollMu.Unlock()
+	if err != nil {
 		return "", err
 	}
-	output, err = xrayJSON(ctx, binary, address, "statsonlineiplist", "-all")
+	if ctx.Err() != nil {
+		return "", nil
+	}
+	output, err := xrayJSON(ctx, c.binary, c.address, "statsonlineiplist", "-all")
 	if err != nil {
 		return err.Error(), nil
 	}
@@ -159,20 +218,29 @@ func collectTraffic(ctx context.Context, s *store.Store, binary, address string)
 	}
 	return "", s.AddTraffic(ctx, time.Now(), nil, ips)
 }
-func (collector *Collector) Run(ctx context.Context, s *store.Store, binary, address string) {
-	if address == "" {
+
+func (c *Collector) beforeStop(s *store.Store) {
+	if c.address == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if _, err := c.collectCounters(ctx, s); err != nil {
+		log.Printf("Xray final traffic collection: %v", err)
+	}
+}
+
+func (collector *Collector) Run(ctx context.Context, s *store.Store) {
+	if collector.address == "" {
 		collector.mu.Lock()
 		collector.Error = "API статистики Xray не настроен"
 		collector.mu.Unlock()
 		return
 	}
-	if binary == "" {
-		binary = "xray"
-	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-	for {
-		onlineError, err := collectTraffic(ctx, s, binary, address)
+	for ctx.Err() == nil {
+		onlineError, err := collector.poll(ctx, s)
 		collector.mu.Lock()
 		collector.OnlineError = onlineError
 		if err != nil {

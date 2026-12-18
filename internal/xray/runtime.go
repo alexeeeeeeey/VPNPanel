@@ -35,7 +35,7 @@ func NewRuntime() *Runtime {
 	return &Runtime{status: Status{State: "not_configured", Missing: []string{}}}
 }
 
-func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir string) {
+func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir string, collector *Collector) {
 	releaseThread := bindXraySupervisor()
 	defer releaseThread()
 	var process *exec.Cmd
@@ -44,6 +44,9 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 	var activePath string
 	stop := func() {
 		if process != nil {
+			collector.pollMu.Lock()
+			defer collector.pollMu.Unlock()
+			collector.beforeStop(s)
 			_ = process.Process.Kill()
 			<-exited
 			process = nil
@@ -69,6 +72,8 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 			}
 		}
 		switch {
+		case state.TemplateID == "" && state.Error != "":
+			status.State = "error"
 		case state.TemplateID == "":
 			stop()
 		case !state.Ready:
@@ -89,7 +94,12 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 				} else {
 					previousPath := activePath
 					stop()
-					command := exec.CommandContext(ctx, binary, "run", "-config", path)
+					if ctx.Err() != nil {
+						_ = os.Remove(path)
+						return
+					}
+					// stop collects the last counters before terminating the child.
+					command := exec.Command(binary, "run", "-config", path)
 					configureManagedXray(command)
 					if err = command.Start(); err != nil {
 						status.State = "error"

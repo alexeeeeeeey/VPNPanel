@@ -36,3 +36,17 @@ func TestAssignmentRequiresAllValuesAndTracksSharedEdits(t *testing.T) {
 		t.Fatal("shared edit bypassed variable guard")
 	}
 }
+
+func TestAssignmentReadFailureIsNotUnassigned(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	state, body := ActiveConfig(t.Context(), s)
+	if state.Error == "" || state.Ready || body != nil {
+		t.Fatalf("database error hidden: %+v", state)
+	}
+}
