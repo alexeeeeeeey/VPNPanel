@@ -104,6 +104,18 @@ func TestUserTemplateWorkflow(t *testing.T) {
 	}
 	invalidOrder, _ := json.Marshal(map[string]any{"kind": "client", "ids": []string{direct, serverID}})
 	request("PUT", "/api/template-order", string(invalidOrder), 409)
+	request("DELETE", "/api/templates/"+serverID, "", 404)
+	request("DELETE", "/api/templates/"+direct, "", 200)
+	request("DELETE", "/api/templates/"+direct, "", 404)
+	request("POST", "/api/templates", `{"id":"`+direct+`","name":"Direct","kind":"client","body":"{}"}`, 404)
+	w = readSubscription()
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &profiles) != nil || len(profiles) != 1 || profiles[0].ID != user.LimitedUUID {
+		t.Fatal("deleted config still present or wrong config removed")
+	}
+	var order string
+	if err := s.DB.QueryRow("SELECT body FROM template_order WHERE kind='client'").Scan(&order); err != nil || order != `["`+cdn+`"]` {
+		t.Fatalf("unexpected order after delete: %s %v", order, err)
+	}
 	body, _ := json.Marshal(map[string]string{"kind": "client", "body": `{"id":"&UUID_LIMITED"}`, "user_id": user.ID})
 	if !bytes.Contains(request("POST", "/api/render", string(body), 200), []byte(user.LimitedUUID)) {
 		t.Fatal("wrong credential")

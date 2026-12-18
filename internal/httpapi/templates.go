@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"database/sql"
 	"net/http"
 	"strings"
 
@@ -44,15 +45,49 @@ func mountTemplates(r chi.Router, s *store.Store) {
 			httpx.Fail(w, 400, err.Error())
 			return
 		}
+		var result sql.Result
+		var err error
 		if t.ID == "" {
 			t.ID = store.UUID()
+			result, err = s.DB.ExecContext(r.Context(), "INSERT INTO templates(id,name,kind,body) VALUES(?,?,?,?)", t.ID, t.Name, t.Kind, t.Body)
+		} else {
+			result, err = s.DB.ExecContext(r.Context(), "UPDATE templates SET name=?,body=? WHERE id=? AND kind=?", t.Name, t.Body, t.ID, t.Kind)
 		}
-		_, err := s.DB.ExecContext(r.Context(), `INSERT INTO templates(id,name,kind,body) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,body=excluded.body`, t.ID, t.Name, t.Kind, t.Body)
 		if err != nil {
 			httpx.Fail(w, 500, "Не удалось сохранить шаблон")
 			return
 		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			httpx.Fail(w, 404, "Конфиг больше не существует")
+			return
+		}
 		httpx.Write(w, 200, t)
+	})
+	r.Delete("/templates/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, id := r.Context(), chi.URLParam(r, "id")
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			httpx.Fail(w, 500, "Не удалось открыть библиотеку")
+			return
+		}
+		defer tx.Rollback()
+		result, err := tx.ExecContext(ctx, "DELETE FROM templates WHERE id=? AND kind='client'", id)
+		if err != nil {
+			httpx.Fail(w, 500, "Не удалось удалить конфиг")
+			return
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			httpx.Fail(w, 404, "Пользовательский конфиг не найден")
+			return
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE template_order
+			SET body=(SELECT json_group_array(value ORDER BY key) FROM json_each(template_order.body) WHERE value<>?)
+			WHERE kind='client' AND EXISTS (SELECT 1 FROM json_each(template_order.body) WHERE value=?)`, id, id)
+		if err != nil || tx.Commit() != nil {
+			httpx.Fail(w, 500, "Не удалось обновить библиотеку")
+			return
+		}
+		httpx.Write(w, 200, map[string]bool{"ok": true})
 	})
 	r.Post("/render", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

@@ -3,7 +3,7 @@ import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
-import { ArrowDownToLine, ArrowLeft, Braces, Copy, Maximize2, Minimize2, Save, Upload } from 'lucide-vue-next'
+import { ArrowDownToLine, ArrowLeft, Braces, Copy, Maximize2, Minimize2, Save, Trash2, Upload } from 'lucide-vue-next'
 import { api } from './api'
 import { useNotify } from './notices'
 import ConfigLibrary from './ConfigLibrary.vue'
@@ -47,6 +47,9 @@ const samples = {
 }
 function load(item?: Template) {
   if (dirty.value && !window.confirm('Отбросить изменения конфига?')) return
+  openTemplate(item)
+}
+function openTemplate(item?: Template) {
   saved.value = item ?? { id: '', name: '', kind, body: samples[kind] }
   name.value = saved.value.name
   body.value = saved.value.body
@@ -57,7 +60,8 @@ function load(item?: Template) {
 watch(clients, list => {
   if (!props.client || busy.value || dirty.value) return
   const updated = list.find(item => item.id === saved.value?.id)
-  if (updated && (updated.body !== body.value || updated.name !== name.value)) load(updated)
+  if (!updated && saved.value?.id) openTemplate(list[0])
+  else if (updated && (updated.body !== body.value || updated.name !== name.value)) load(updated)
 })
 
 async function run(task: () => Promise<void>) {
@@ -89,6 +93,20 @@ function save() {
       saved.value = { id: 'xray', name: '', kind, body: source }
       notify('Конфиг Xray сохранён на сервере')
     }
+  })
+}
+function deleteConfig() {
+  const item = saved.value
+  if (!props.client || !item?.id) return
+  const warning = dirty.value ? ' Несохранённые изменения будут потеряны.' : ''
+  if (!window.confirm(`Удалить «${item.name}» из библиотеки и всех подписок?${warning}`)) return
+  return run(async () => {
+    await api('/templates/' + encodeURIComponent(item.id), 'DELETE')
+    const index = clients.value.findIndex(t => t.id === item.id)
+    const remaining = clients.value.filter(t => t.id !== item.id)
+    openTemplate(remaining[index] ?? remaining.at(-1))
+    notify('Конфиг удалён')
+    await props.refresh()
   })
 }
 function render() {
@@ -145,6 +163,8 @@ function importConfig(event: Event) {
               <Upload :size="16" /><span class="sr-only">Импортировать JSON</span>
               <input class="sr-only" type="file" accept=".json,application/json" :disabled="busy" @change="importConfig">
             </label>
+            <Button v-if="client && saved?.id && !output" class="icon-button user-delete" title="Удалить конфиг"
+              aria-label="Удалить конфиг" :disabled="busy" @click="deleteConfig"><Trash2 :size="16" /></Button>
             <Button class="icon-button" :aria-label="expanded ? 'Свернуть редактор' : 'Развернуть редактор'" :aria-pressed="expanded" @click="expanded = !expanded">
               <Minimize2 v-if="expanded" :size="16" /><Maximize2 v-else :size="16" />
             </Button>
