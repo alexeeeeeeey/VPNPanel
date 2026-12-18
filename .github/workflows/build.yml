@@ -87,5 +87,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
         run: |
-          gh release create "$VERSION" dist/* --verify-tag --draft --generate-notes --title "$VERSION"
-          gh release edit "$VERSION" --draft=false --latest
+          set -euo pipefail
+          releases="repos/$GITHUB_REPOSITORY/releases"
+          # Prefer the public release if a draft shares its tag.
+          release=$(gh api "$releases?per_page=100" --paginate --slurp |
+            jq -c --arg tag "$VERSION" '[.[][] | select(.tag_name == $tag)] | sort_by(.draft) | first')
+          if [[ "$release" == null ]]; then
+            release=$(gh api "$releases" -f tag_name="$VERSION" -f name="$VERSION" -F draft=true -F generate_release_notes=true)
+          fi
+          id=$(jq -er 'select(.prerelease == false) | .id' <<<"$release")
+          for file in dist/vpnpanel* dist/install.sh dist/SHA256SUMS; do
+            name=$(basename "$file")
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            asset=$(jq -c --arg name "$name" '.assets[] | select(.name == $name)' <<<"$release")
+            if [[ -z "$asset" ]]; then
+              asset=$(gh api -X POST -H 'Content-Type: application/octet-stream' --input "$file" \
+                "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$name")
+            fi
+            jq -e --arg digest "$digest" '.state == "uploaded" and .digest == $digest' <<<"$asset" >/dev/null ||
+              { echo "::error::Release file mismatch: $name"; exit 1; }
+          done
+          if [[ $(jq -r '.draft' <<<"$release") == true ]]; then
+            gh api -X PATCH "$releases/$id" -F draft=false -f make_latest=true --silent
+          fi
+          gh api "$releases/tags/$VERSION" | jq -e --argjson id "$id" '.id == $id and (.draft | not)'
