@@ -91,6 +91,8 @@ func trafficWindow(now time.Time, period string) (int64, int64, int) {
 		count = 24
 	case "7d":
 		count = 7 * 24
+	case "30d":
+		count = 30 * 24
 	case "31d":
 		count = 31 * 24
 	case "365d":

@@ -16,8 +16,8 @@ func mountActivity(r chi.Router, s *store.Store) {
 		period := q.Get("period")
 		switch period {
 		case "":
-			period = "31d"
-		case "24h", "7d", "31d", "365d":
+			period = "30d"
+		case "24h", "7d", "30d", "31d", "365d":
 		default:
 			httpx.Fail(w, 400, "Неизвестный период статистики")
 			return

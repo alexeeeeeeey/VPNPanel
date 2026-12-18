@@ -49,7 +49,7 @@ func TestTrafficPeriods(t *testing.T) {
 	defer s.DB.Close()
 	router := chi.NewRouter()
 	mountActivity(router, s)
-	for period, count := range map[string]int{"": 744, "24h": 24, "7d": 168, "31d": 744, "365d": 365, "unknown": 0} {
+	for period, count := range map[string]int{"": 720, "24h": 24, "7d": 168, "30d": 720, "31d": 744, "365d": 365, "unknown": 0} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest("GET", "/traffic?period="+period, nil))
 		if count == 0 {

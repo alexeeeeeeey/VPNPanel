@@ -17,6 +17,7 @@
 | `PUT /template-order` | Заменить порядок шаблонов одного типа |
 | `POST /render` | Собрать JSON с переменными и пользователями узла |
 | `GET /variables`, `PUT /variables` | Прочитать или заменить объект переменных |
+| `GET /xray-config`, `PUT /xray-config` | Получить исходник или сохранить и назначить конфиг текущего узла за одну транзакцию. Поле `body` содержит строку шаблона |
 | `GET /assignment`, `PUT /assignment` | Прочитать или сохранить назначение серверного конфига |
 | `GET /runtime`, `GET /usage-status` | Состояние Xray и сборщика статистики |
 | `GET /subscription`, `PUT /subscription` | Прочитать состояние или сохранить настройки слушателя подписок |
@@ -44,7 +45,7 @@
 
 ### График расхода
 
-`GET /api/traffic?period=31d` принимает периоды `24h`, `7d`, `31d` (по умолчанию) и `365d`. Параметры `user` (внутренний ID пользователя) и `node` (UUID узла) необязательны. Без фильтров панель суммирует данные всех пользователей и узлов, известные локальной базе.
+`GET /api/traffic?period=30d` принимает периоды `24h`, `7d`, `30d` (по умолчанию), `31d` и `365d`. Параметры `user` (внутренний ID пользователя) и `node` (UUID узла) необязательны. Без фильтров панель суммирует данные всех пользователей и узлов, известные локальной базе.
 
 В ответе `start` задаёт начало первого интервала в секундах Unix, `step` равен 3600 или 86400. Массив `points` содержит по четыре значения в байтах на интервал в порядке `[main_up, main_down, limited_up, limited_down]`. Направление `up` идёт от клиента, `down` к клиенту. Массив `nodes` содержит UUID локального узла и источников истории.
 
@@ -54,9 +55,9 @@
 
 | Метод | Разрешённые пути |
 | --- | --- |
-| GET | `status`, `state`, `update`, `update-status`, `variables`, `assignment`, `runtime`, `provider-quota` |
+| GET | `status`, `state`, `update`, `update-status`, `variables`, `assignment`, `xray-config`, `runtime`, `provider-quota` |
 | POST | `templates`, `render`, `sync`, `update` |
-| PUT | `variables`, `assignment`, `provider-quota` |
+| PUT | `variables`, `assignment`, `xray-config`, `provider-quota` |
 
 Этот же список применяется к прокси `/api/nodes/{id}/{endpoint}`. Прокси убирает cookie и входящий Authorization браузера и устанавливает Bearer из записи соседа. Статус доступности в интерфейсе зависит от ответа этого маршрута. Запросы выдачи подписок обслуживаются [отдельным HTTP-сервером](subscriptions.md).
 

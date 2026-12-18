@@ -40,7 +40,7 @@ const formatTime = (seconds: number) =>
   )
 const formatValue = (value: number | null | undefined) =>
   value == null
-    ? '—'
+    ? '-'
     : props.percent
       ? Math.round(value) + '%'
       : formatBytes(Math.round(value)) + '/с'
@@ -83,7 +83,7 @@ onMounted(() => {
       series: [
         {
           label: 'Время',
-          value: (_plot, value) => (value == null ? '—' : formatTime(value)),
+          value: (_plot, value) => (value == null ? '-' : formatTime(value)),
         },
         {
           label: props.percent ? 'Загрузка' : 'Приём',

@@ -34,11 +34,11 @@ func TestTrafficWindowsAndPublication(t *testing.T) {
 	add(now, TrafficDelta{UserID: "two", LimitedUp: 9}, "third")
 	check := func() {
 		t.Helper()
-		month, err := s.Traffic(ctx, now, "31d", "", "one")
+		month, err := s.Traffic(ctx, now, "30d", "", "one")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(month.Points) != 744 || month.Points[742] != [4]int64{11, 0, 0, 0} || month.Points[743] != [4]int64{0, 0, 0, 17} {
+		if len(month.Points) != 720 || month.Points[718] != [4]int64{11, 0, 0, 0} || month.Points[719] != [4]int64{0, 0, 0, 17} {
 			t.Fatal("wrong hourly totals across midnight")
 		}
 		year, err := s.Traffic(ctx, now, "365d", "", "")
