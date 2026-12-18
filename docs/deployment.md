@@ -34,7 +34,7 @@ curl -fsSL https://github.com/alexeeeeeeey/VPNPanel/releases/latest/download/ins
 
 Установщик включает и запускает службу. Повторный запуск сохраняет базу, ключи и заданные в службе путь Xray и адрес его API, включая пустые значения `-xray ""` и `-xray-api ""`. При пустом `-xray` установщик пропускает установку Xray. Панель и управляемый Xray на время замены бинарника останавливаются.
 
-Настройте [nginx и клиентский сертификат](access.md), затем создайте [серверный шаблон](templates.md) и назначьте его [Xray](xray.md). Для учёта квот и трафика включите [StatsService](activity.md). Чтобы проверить запуск, используйте `systemctl status vpnpanel` и `journalctl -u vpnpanel -f`.
+Настройте [nginx и клиентский сертификат](access.md), затем создайте [серверный шаблон](templates.md) и нажмите «Сохранить и применить» в разделе [Xray](xray.md). Для учёта квот и трафика включите [StatsService](activity.md). Чтобы проверить запуск, используйте `systemctl status vpnpanel` и `journalctl -u vpnpanel -f`.
 
 ## Сборка из исходников
 

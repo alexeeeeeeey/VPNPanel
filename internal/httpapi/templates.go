@@ -32,6 +32,10 @@ func mountTemplates(r chi.Router, s *store.Store) {
 			return
 		}
 		t.Name = strings.TrimSpace(t.Name)
+		if strings.HasPrefix(t.ID, "xray-") {
+			httpx.Fail(w, 400, "Для Xray используйте конфиг сервера")
+			return
+		}
 		if t.Name == "" || len(t.Name) > 120 || (t.Kind != "client" && t.Kind != "server") {
 			httpx.Fail(w, 400, "Укажите имя и тип шаблона")
 			return
