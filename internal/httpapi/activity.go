@@ -11,6 +11,24 @@ import (
 )
 
 func mountActivity(r chi.Router, s *store.Store) {
+	r.Get("/traffic", func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
+		period := q.Get("period")
+		switch period {
+		case "":
+			period = "31d"
+		case "24h", "7d", "31d", "365d":
+		default:
+			httpx.Fail(w, 400, "Неизвестный период статистики")
+			return
+		}
+		series, err := s.Traffic(req.Context(), time.Now(), period, q.Get("node"), q.Get("user"))
+		if err != nil {
+			httpx.Fail(w, 500, "Не удалось загрузить историю трафика")
+			return
+		}
+		httpx.Write(w, 200, series)
+	})
 	r.Get("/users/{id}/activity", func(w http.ResponseWriter, req *http.Request) {
 		id := chi.URLParam(req, "id")
 		var exists bool

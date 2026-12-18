@@ -25,7 +25,7 @@ func activityID(parts ...string) string {
 }
 
 func (s *Store) initActivity() error {
-	_, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS xray_last_batch(
+	_, err := s.DB.Exec(trafficSchema + `CREATE TABLE IF NOT EXISTS xray_last_batch(
 singleton INTEGER PRIMARY KEY CHECK(singleton=1), batch_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS xray_usage(
 id TEXT PRIMARY KEY,node_id TEXT NOT NULL,user_id TEXT NOT NULL,period TEXT NOT NULL,
@@ -96,6 +96,9 @@ ON CONFLICT(singleton) DO UPDATE SET batch_id=excluded.batch_id WHERE batch_id<>
 		lastSeen := int64(0)
 		if delta.MainUp+delta.MainDown+delta.LimitedUp+delta.LimitedDown > 0 {
 			lastSeen = at.Unix()
+			if err := recordHour(ctx, tx, at, delta); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO xray_usage VALUES(?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET main_up=main_up+excluded.main_up,main_down=main_down+excluded.main_down,

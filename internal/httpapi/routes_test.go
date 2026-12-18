@@ -35,3 +35,27 @@ func TestUpdateStatusDoesNotRequireRepositoryConfiguration(t *testing.T) {
 		t.Fatalf("update status unavailable: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestTrafficPeriods(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	router := chi.NewRouter()
+	mountActivity(router, s)
+	for period, count := range map[string]int{"": 744, "24h": 24, "7d": 168, "31d": 744, "365d": 365, "unknown": 0} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/traffic?period="+period, nil))
+		if count == 0 {
+			if w.Code != 400 {
+				t.Fatalf("unknown period returned %d", w.Code)
+			}
+			continue
+		}
+		var series store.TrafficSeries
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &series) != nil || len(series.Points) != count || len(series.Nodes) != 1 {
+			t.Fatalf("invalid response for %q: status %d, points %d", period, w.Code, len(series.Points))
+		}
+	}
+}

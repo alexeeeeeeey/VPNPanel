@@ -60,6 +60,8 @@ type exchangeResult struct {
 func Run(ctx context.Context, s *store.Store) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	publish := time.NewTimer(0)
+	defer publish.Stop()
 	compact := time.NewTicker(time.Minute)
 	defer compact.Stop()
 	const parallel = 4
@@ -72,6 +74,12 @@ func Run(ctx context.Context, s *store.Store) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-publish.C:
+			if err := s.PublishTraffic(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				log.Printf("publish traffic: %v", err)
+			}
+			const interval = 5 * time.Minute
+			publish.Reset(time.Until(time.Now().Truncate(interval).Add(interval)))
 		case <-compact.C:
 			if err := s.CompactReplication(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("replication compact: %v", err)
@@ -229,7 +237,7 @@ func exchange(ctx context.Context, s *store.Store, p Peer, remoteHave store.Vers
 	if err = s.ApplyReplication(ctx, reply.Page); err != nil {
 		return nil, false, err
 	}
-	busy := message.Page.More || reply.Page.More || len(message.Page.Operations) > 0 || len(reply.Page.Operations) > 0 || remoteHave == nil
+	busy := message.Page.More || reply.Page.More || len(message.Page.Operations) > 0 || len(reply.Page.Operations) > 0 || len(message.Page.Traffic) > 0 || len(reply.Page.Traffic) > 0 || remoteHave == nil
 	if remoteHave != nil && !message.Page.More && !reply.Page.More {
 		if err = clearRemovedPeer(ctx, s, p.ID); err != nil {
 			return nil, false, err

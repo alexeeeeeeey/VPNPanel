@@ -2,8 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronRight, Fingerprint, Network, Smartphone, X } from 'lucide-vue-next'
 import Notice from './Notice.vue'
+import UsageHistory from './UsageHistory.vue'
 
-const props = defineProps<{ user: string; name: string; limit: number }>()
+const props = defineProps<{ user: string; name: string; limit: number; nodes: { id: string; name: string }[] }>()
 type Device = { hwid: string; user_agent: string; os: string; os_version: string; model: string; app_version: string; locale: string; ip: string; first_seen_at: number; last_seen_at: number; request_count: number }
 type Activity = {
   total_main: number; total_limited: number; quota_limited: number; last_seen_at: number; subscription_last_seen_at: number; traffic_known: boolean; period: string
@@ -110,5 +111,6 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer) })
         </dialog>
       </Teleport>
     </template>
+    <UsageHistory :nodes="nodes" :user="user" />
   </section>
 </template>

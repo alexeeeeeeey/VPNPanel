@@ -17,6 +17,7 @@ type Operation struct {
 }
 
 type ReplicationPage struct {
+	Traffic    []TrafficPage  `json:"traffic,omitempty"`
 	Operations []Operation    `json:"operations,omitempty"`
 	More       bool           `json:"more,omitempty"`
 	Snapshot   *SnapshotRange `json:"snapshot,omitempty"`
@@ -124,7 +125,7 @@ func activityTable(table string) bool {
 }
 
 func (s *Store) ReplicationVector(ctx context.Context) (VersionVector, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT origin,seq FROM replica_progress WHERE seq>0")
+	rows, err := s.DB.QueryContext(ctx, "SELECT origin,seq FROM replica_progress WHERE seq>0 UNION ALL SELECT 'traffic/'||node,seq FROM traffic_progress")
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +166,15 @@ func (s *Store) ReplicationChanges(ctx context.Context, have VersionVector) (Rep
 		return ReplicationPage{}, err
 	}
 	defer tx.Rollback()
+	page, err := operationPage(ctx, tx, have)
+	if err != nil {
+		return page, err
+	}
+	err = trafficChanges(ctx, tx, have, &page)
+	return page, err
+}
+
+func operationPage(ctx context.Context, tx *sql.Tx, have VersionVector) (ReplicationPage, error) {
 	raw, err := json.Marshal(have)
 	if err != nil {
 		return ReplicationPage{}, err

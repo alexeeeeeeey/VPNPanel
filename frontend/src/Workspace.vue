@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import Subscriptions from './Subscriptions.vue'
 import Servers from './Servers.vue'
 import NodeMetrics from './NodeMetrics.vue'
+import UsageHistory from './UsageHistory.vue'
 import JsonEditor from './JsonEditor.vue'
 import PanelVariables from './PanelVariables.vue'
 import AssignmentBar from './AssignmentBar.vue'
@@ -21,6 +22,7 @@ const configUsers = ref<User[]>([])
 const nodes = ref(['local'])
 const inventoryItems = ref<{ id: string; name: string; url: string; managed: boolean }[]>([])
 const selfNode = ref({ id: '', name: 'Этот узел', url: '' })
+const trafficNodes = computed(() => [selfNode.value, ...inventoryItems.value].filter(node => node.id))
 const selectedNode = ref(localStorage.getItem('vpnpanel.node') || 'local')
 const inventoryError = ref('')
 const nodeStates = ref<Record<string, { online: boolean; status?: NodeStatus; history: MetricSample[] }>>({})
@@ -371,6 +373,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             </dl>
           </section>
           <NodeMetrics :samples="samplesHistory" :online="online" :memory-total="node?.memory_total ?? 0" />
+          <UsageHistory class="panel traffic" :nodes="trafficNodes" />
         </template>
         <template v-if="tab === 'configs'">
           <AssignmentBar :key="selectedNode" :node="selectedNode" :templates="templates" />
@@ -452,7 +455,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
                   <button class="secondary user-delete" type="button" :disabled="busy" @click="resetUserUUIDs(u)">Сбросить UUID</button>
                 </div>
               </UserFields>
-              <UserActivity v-if="openUsers.has(u.id)" :user="u.id" :name="u.name" :limit="u.limited_bytes" />
+              <UserActivity :nodes="trafficNodes" v-if="openUsers.has(u.id)" :user="u.id" :name="u.name" :limit="u.limited_bytes" />
             </details>
           </section>
         </template>

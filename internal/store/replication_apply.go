@@ -29,7 +29,7 @@ func (s *Store) ApplyReplication(ctx context.Context, page ReplicationPage) erro
 	if len(page.Operations) > 128 {
 		return fmt.Errorf("replication page has too many operations")
 	}
-	if len(page.Operations) == 0 && page.Snapshot == nil {
+	if len(page.Operations) == 0 && page.Snapshot == nil && len(page.Traffic) == 0 {
 		return nil
 	}
 	identity, err := s.identity(ctx)
@@ -41,6 +41,16 @@ func (s *Store) ApplyReplication(ctx context.Context, page ReplicationPage) erro
 		return err
 	}
 	defer tx.Rollback()
+	remaining := trafficPageLimit
+	for i := range page.Traffic {
+		remaining -= len(page.Traffic[i].Rows)
+		if remaining < 0 {
+			return fmt.Errorf("traffic page too large")
+		}
+		if err := applyTraffic(ctx, tx, identity.ID, &page.Traffic[i]); err != nil {
+			return err
+		}
+	}
 	affected := map[recordID]struct{}{}
 	origins := VersionVector{}
 	if snap := page.Snapshot; snap != nil {
