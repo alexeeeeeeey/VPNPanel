@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import Button from 'primevue/button'
+import InputText from 'primevue/inputtext'
 import { computed, ref, watch } from 'vue'
-import { Save } from 'lucide-vue-next'
+import { ChevronRight, Save } from 'lucide-vue-next'
+import SubIdField from './SubIdField.vue'
 import ExpiryField from './ExpiryField.vue'
 
 const props = defineProps<{ name: string; subId: string; expiresAt: number; limitedBytes: number; main: string; limited: string; busy: boolean }>()
@@ -39,21 +42,23 @@ function save() {
 <template>
   <form class="card user-fields user-edit" @submit.prevent="save">
     <div class="user-identity-fields">
-    <label>Имя<input v-model.trim="name" maxlength="120" required :disabled="busy"></label>
-    <label>Sub ID<input v-model.trim="subId" maxlength="128" required :disabled="busy"></label>
-    <label>Квота в месяц, ГиБ<input v-model.number="limitGiB" type="number" min="0" :max="Number.MAX_SAFE_INTEGER / bytesPerGiB" step="any" placeholder="Без лимита" :disabled="busy"></label>
-    </div>
-    <div class="uuid-field">
-      <label>UUID MAIN<input :value="main" readonly></label>
-    </div>
-    <div class="uuid-field">
-      <label>UUID LIMITED<input :value="limited" readonly></label>
+      <label>Имя<InputText v-model.trim="name" maxlength="120" required :disabled="busy" /></label>
+      <SubIdField v-model="subId" :original="props.subId" :disabled="busy" />
+      <label>Квота в месяц, ГиБ<input v-model.number="limitGiB" type="number" min="0" :max="Number.MAX_SAFE_INTEGER / bytesPerGiB" step="any" placeholder="Без лимита" :disabled="busy"></label>
     </div>
     <ExpiryField v-model="expiry" :disabled="busy" />
-    <div class="uuid-actions">
-      <slot />
-      <button v-if="dirty" class="primary" :disabled="busy"><Save :size="16" /> Сохранить</button>
+    <div class="user-controls">
+      <details class="user-uuids">
+        <summary><ChevronRight :size="14" />UUID</summary>
+        <div class="uuid-fields">
+          <label>MAIN<InputText :model-value="main" readonly /></label>
+          <label>LIMITED<InputText :model-value="limited" readonly /></label>
+        </div>
+      </details>
+      <div class="user-actions">
+        <Button type="submit" v-if="dirty" class="primary" aria-label="Сохранить" title="Сохранить" :disabled="busy"><Save :size="16" /><span class="action-text">Сохранить</span></Button>
+        <slot />
+      </div>
     </div>
   </form>
 </template>
-

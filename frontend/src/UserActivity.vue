@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ChevronRight, Fingerprint, Network, Smartphone, X } from 'lucide-vue-next'
+import Button from 'primevue/button'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ChevronRight, Fingerprint, Network, Smartphone } from 'lucide-vue-next'
 import Notice from './Notice.vue'
+import Dialog from 'primevue/dialog'
 import UsageHistory from './UsageHistory.vue'
 
 const props = defineProps<{ user: string; name: string; limit: number; nodes: { id: string; name: string }[] }>()
@@ -15,28 +17,17 @@ const data = ref<Activity>()
 const error = ref('')
 type Detail = 'ips' | 'devices' | 'without_hwid'
 const activeDetail = ref<Detail | null>(null)
-const dialog = ref<HTMLDialogElement>()
 const dialogId = `user-activity-${props.user}`
 const groups = computed(() => [
   { key: 'ips' as const, title: 'IP-адреса', icon: Network, count: data.value?.ips.length ?? 0 },
-  { key: 'devices' as const, title: 'Устройства подписки', icon: Smartphone, count: data.value?.devices.length ?? 0 },
+  { key: 'devices' as const, title: 'Устройства', icon: Smartphone, count: data.value?.devices.length ?? 0 },
   { key: 'without_hwid' as const, title: 'Без HWID', icon: Fingerprint, count: data.value?.without_hwid.length ?? 0 },
 ])
 const selectedGroup = computed(() => groups.value.find(group => group.key === activeDetail.value))
 const devices = computed(() => activeDetail.value === 'devices' ? data.value?.devices ?? [] : data.value?.without_hwid ?? [])
-async function openDetails(detail: Detail) {
-  activeDetail.value = detail
-  await nextTick()
-  if (dialog.value && !dialog.value.open) dialog.value.showModal()
-}
-function dismissBackdrop(event: MouseEvent) {
-  if (event.target !== dialog.value) return
-  const bounds = dialog.value.getBoundingClientRect()
-  if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.value.close()
-}
 let timer: ReturnType<typeof setTimeout>
 let stopped = false
-const date = (value: number) => value ? new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(value * 1000) : '—'
+const date = (value: number) => value ? new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(value * 1000) : '-'
 function bytes(value: number) {
   const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ']
   const index = Math.min(4, Math.max(0, Math.floor(Math.log2(value || 1) / 10)))
@@ -61,24 +52,23 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer) })
     <Notice :text="error" error />
     <template v-if="data">
       <div class="activity-stats">
-        <div><span>Всего MAIN</span><strong>{{ data.traffic_known ? bytes(data.total_main) : '—' }}</strong></div>
-        <div><span>Всего LIMITED</span><strong>{{ data.traffic_known ? bytes(data.total_limited) : '—' }}</strong></div>
-        <div><span>Всего трафика</span><strong>{{ data.traffic_known ? bytes(data.total_main + data.total_limited) : '—' }}</strong></div>
-        <div><span>LIMITED · {{ data.period }}</span><strong>{{ data.traffic_known ? bytes(data.quota_limited) : '—' }} / {{ limit ? bytes(limit) : 'Без лимита' }}</strong></div>
+        <div><span>Всего MAIN</span><strong>{{ data.traffic_known ? bytes(data.total_main) : '-' }}</strong></div>
+        <div><span>Всего LIMITED</span><strong>{{ data.traffic_known ? bytes(data.total_limited) : '-' }}</strong></div>
+        <div><span>Всего трафика</span><strong>{{ data.traffic_known ? bytes(data.total_main + data.total_limited) : '-' }}</strong></div>
+        <div><span>LIMITED, {{ data.period }}</span><strong>{{ data.traffic_known ? bytes(data.quota_limited) : '-' }} / {{ limit ? bytes(limit) : 'Без лимита' }}</strong></div>
         <div><span>Последняя активность Xray</span><strong>{{ date(data.last_seen_at) }}</strong></div>
         <div><span>Последний запрос подписки</span><strong>{{ date(data.subscription_last_seen_at) }}</strong></div>
       </div>
       <div class="activity-detail-buttons">
-        <button v-for="group in groups" :key="group.key" type="button" class="secondary activity-detail-button" aria-haspopup="dialog" :aria-controls="dialogId" @click="openDetails(group.key)">
+        <Button v-for="group in groups" :key="group.key" type="button" class="secondary activity-detail-button" aria-haspopup="dialog" :aria-controls="dialogId" @click="activeDetail = group.key">
           <component :is="group.icon" :size="16" /><span>{{ group.title }}</span><span class="activity-detail-count">{{ group.count }}</span><ChevronRight :size="15" />
-        </button>
+        </Button>
       </div>
-      <Teleport to="body">
-        <dialog :id="dialogId" ref="dialog" class="activity-dialog" :aria-labelledby="dialogId + '-title'" @click="dismissBackdrop" @close="activeDetail = null">
-          <header class="activity-dialog-header">
-            <div><p>{{ name }}</p><h2 :id="dialogId + '-title'">{{ selectedGroup?.title }} <span class="activity-detail-count">{{ selectedGroup?.count }}</span></h2></div>
-            <button type="button" class="icon-button" aria-label="Закрыть" autofocus @click="dialog?.close()"><X :size="19" /></button>
-          </header>
+      <Dialog :id="dialogId" :visible="!!activeDetail" modal dismissable-mask :draggable="false"
+        class="activity-dialog" @update:visible="!$event && (activeDetail = null)">
+        <template #header>
+          <div class="activity-dialog-header"><p>{{ name }}</p><h2>{{ selectedGroup?.title }} <span class="activity-detail-count">{{ selectedGroup?.count }}</span></h2></div>
+        </template>
           <div class="activity-dialog-content">
             <template v-if="activeDetail === 'ips'">
               <p v-if="!data.ips.length" class="activity-detail-empty">Нет подключений</p>
@@ -96,11 +86,11 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer) })
                   <div class="section-header"><strong>{{ device.model || device.os || device.user_agent || 'Неизвестный клиент' }}</strong><span class="subtle">{{ device.request_count }} запросов</span></div>
                   <dl>
                     <div v-if="activeDetail === 'devices'"><dt>HWID</dt><dd><code>{{ device.hwid }}</code></dd></div>
-                    <div><dt>Клиент</dt><dd>{{ device.user_agent || '—' }}</dd></div>
+                    <div><dt>Клиент</dt><dd>{{ device.user_agent || '-' }}</dd></div>
                     <div v-if="device.os || device.os_version"><dt>Система</dt><dd>{{ [device.os, device.os_version].filter(Boolean).join(' ') }}</dd></div>
                     <div v-if="device.app_version"><dt>Версия приложения</dt><dd>{{ device.app_version }}</dd></div>
                     <div v-if="device.locale"><dt>Язык</dt><dd>{{ device.locale }}</dd></div>
-                    <div><dt>Последний IP</dt><dd>{{ device.ip || '—' }}</dd></div>
+                    <div><dt>Последний IP</dt><dd>{{ device.ip || '-' }}</dd></div>
                     <div><dt>Первый запрос</dt><dd>{{ date(device.first_seen_at) }}</dd></div>
                     <div><dt>Последний запрос</dt><dd>{{ date(device.last_seen_at) }}</dd></div>
                   </dl>
@@ -108,8 +98,7 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer) })
               </div>
             </template>
           </div>
-        </dialog>
-      </Teleport>
+      </Dialog>
     </template>
     <UsageHistory :nodes="nodes" :user="user" />
   </section>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Button from 'primevue/button'
 import { computed, ref, watch } from 'vue'
 
 const value = defineModel<string>({ required: true })
@@ -35,8 +36,9 @@ function extend(months: number) {
       <label>Время<input :value="time" type="text" maxlength="5" placeholder="00:00"
         pattern="([01][0-9]|2[0-3]):[0-5][0-9]" :required="!!dayValue" :disabled="!dayValue" @input="setTime"></label>
       <div class="expiry-actions">
-        <button class="secondary" type="button" @click="extend(1)">+ месяц</button>
-        <button class="secondary" type="button" @click="extend(3)">+ квартал</button>
+        <Button class="secondary" type="button" :aria-pressed="!dayValue" :disabled="!dayValue" @click="value = ''">Без срока</Button>
+        <Button class="secondary" type="button" @click="extend(1)">+ месяц</Button>
+        <Button class="secondary" type="button" @click="extend(3)">+ квартал</Button>
       </div>
     </div>
   </fieldset>
