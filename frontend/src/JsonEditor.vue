@@ -1,27 +1,22 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { EditorView, basicSetup } from 'codemirror'
+import { Codemirror } from 'vue-codemirror'
+import { EditorView } from 'codemirror'
 import { json } from '@codemirror/lang-json'
+import { syntaxHighlighting } from '@codemirror/language'
+import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark'
 
-const props = defineProps<{ modelValue: string }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
-const host = ref<HTMLDivElement>()
-let view: EditorView | undefined
-onMounted(() => {
-  view = new EditorView({
-    parent: host.value, doc: props.modelValue,
-    extensions: [basicSetup, json(), EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-label': 'Конфигурация Xray JSON' }), EditorView.theme({
-      '&': { height: '100%' },
-      '.cm-scroller': { overflow: 'auto' },
-    }, { dark: true }), EditorView.updateListener.of(update => {
-      if (update.docChanged) emit('update:modelValue', update.state.doc.toString())
-    })],
-  })
-})
-watch(() => props.modelValue, value => {
-  if (view && value !== view.state.doc.toString()) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } })
-})
-onBeforeUnmount(() => view?.destroy())
+const value = defineModel<string>({ required: true })
+const extensions = [
+  json(), syntaxHighlighting(oneDarkHighlightStyle), EditorView.lineWrapping,
+  EditorView.contentAttributes.of({ 'aria-label': 'Исходный JSON' }),
+  EditorView.theme({
+    '&': { backgroundColor: '#141414', color: '#e5e5e5' },
+    '.cm-scroller': { overflow: 'auto' },
+    '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#ffffff08' },
+    '.cm-cursor': { borderLeftColor: '#fafafa' },
+  }, { dark: true }),
+]
 </script>
-<template><div ref="host" class="json-editor" /></template>
-
+<template>
+  <div class="json-editor"><Codemirror v-model="value" :extensions="extensions" :tab-size="2" /></div>
+</template>
