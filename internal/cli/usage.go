@@ -2,7 +2,9 @@ package cli
 
 import "regexp"
 
-const Usage = `Usage: vpnpanelctl -host SSH_ALIAS [-port 8090] [-base-path /panel] [-auth-file /etc/vpnpanel/cli.headers] COMMAND
+const DefaultAuthFile = "/etc/vpnpanel/access/cli.headers"
+
+const Usage = `Usage: vpnpanelctl -host SSH_ALIAS [-port 8090] [-base-path /panel] [-auth-file ` + DefaultAuthFile + `] COMMAND
 
   state
   user-add NAME

@@ -38,7 +38,7 @@ func TestInvalidCommandsDoNotReachSSH(t *testing.T) {
 		{"state", "extra"},
 		{"render", "client", "unused.json"},
 	} {
-		if err := Execute("test-host", 9080, "/panel", "/etc/vpnpanel/cli.headers", args); err == nil {
+		if err := Execute("test-host", 9080, "/panel", DefaultAuthFile, args); err == nil {
 			t.Fatalf("accepted invalid command: %q", args)
 		}
 	}

@@ -64,9 +64,8 @@ configure_service() {
     command=$(printf '%s\n' "$command" | sed -E \
         -e 's/(^|[[:space:]])-listen(=|[[:space:]]+)("[^"]*"|[^[:space:]]+)//g' \
         -e 's/(^|[[:space:]])-base-path(=|[[:space:]]+)("[^"]*"|[^[:space:]]+)//g' \
-        -e 's/(^|[[:space:]])-xray-api(=|[[:space:]]+)("[^"]*"|[^[:space:]]+)//g' \
-        -e 's/(^|[[:space:]])-xray(=|[[:space:]]+)("[^"]*"|[^[:space:]]+)//g')
-    command="$command -listen $listen -base-path \"$prefix\" -xray \"$xray\" -xray-api $xray_api"
+        -e 's/(^|[[:space:]])-xray(-api)?(=|[[:space:]]+)("[^"]*"|[^[:space:]]*)//g')
+    command="$command -listen $listen -base-path \"$prefix\" -xray \"$xray\" -xray-api \"$xray_api\""
     temporary=$(mktemp "${unit}.XXXXXX")
     VPNPANEL_EXEC_START="$command" awk '
         /^ExecStart=/ {
@@ -233,22 +232,16 @@ main() {
         elif [[ $command =~ -base-path[=[:space:]]+([^[:space:]]+) ]]; then
             prefix=${BASH_REMATCH[1]}
         fi
-        if [[ $command =~ (^|[[:space:]])-xray[=[:space:]]+\"([^\"]*)\" ]]; then
-            xray=${BASH_REMATCH[2]}
-        elif [[ $command =~ (^|[[:space:]])-xray[=[:space:]]+([^[:space:]]+) ]]; then
-            xray=${BASH_REMATCH[2]}
+        if [[ $command =~ (^|[[:space:]])-xray(=|[[:space:]]+)(\"([^\"]*)\"|([^[:space:]]*)) ]]; then
+            xray=${BASH_REMATCH[4]}${BASH_REMATCH[5]}
         fi
-        if [[ $command =~ -xray-api[=[:space:]]+\"([^\"]*)\" ]]; then
-            xray_api=${BASH_REMATCH[1]}
-        elif [[ $command =~ -xray-api[=[:space:]]+([^[:space:]]+) ]]; then
-            xray_api=${BASH_REMATCH[1]}
+        if [[ $command =~ (^|[[:space:]])-xray-api(=|[[:space:]]+)(\"([^\"]*)\"|([^[:space:]]*)) ]]; then
+            xray_api=${BASH_REMATCH[4]}${BASH_REMATCH[5]}
         fi
     fi
-    xray=${xray:-/usr/local/bin/xray}
-    xray_api=${xray_api:-127.0.0.1:10085}
-    [[ $xray =~ ^/[a-zA-Z0-9_./-]+$ && $xray != */ && $xray != */.. && $xray != */. && $xray != */../* && $xray != */./* ]] || \
+    [[ -z $xray || $xray =~ ^/[a-zA-Z0-9_./-]+$ && $xray != */ && $xray != */.. && $xray != */. && $xray != */../* && $xray != */./* ]] || \
         fail 'В службе указан неподдерживаемый путь Xray.'
-    valid_listen "$xray_api" || fail 'API Xray должен использовать loopback-адрес с портом.'
+    [[ -z $xray_api ]] || valid_listen "$xray_api" || fail 'API Xray должен использовать loopback-адрес с портом.'
     if [[ -f "$CONFIG_DIR/public-origin" ]]; then
         origin=$(cat "$CONFIG_DIR/public-origin")
         if [[ $origin =~ ^https://(\[[a-fA-F0-9:]+\]|[a-zA-Z0-9.-]+)(:([0-9]{1,5}))?$ ]]; then
@@ -310,7 +303,9 @@ main() {
     chmod 755 "$temporary/$panel" "$temporary/$cli"
     [[ $("$temporary/$panel" -version) == "$version" ]] || fail 'Бинарник панели не подтвердил версию.'
     [[ $("$temporary/$cli" -version) == "$version" ]] || fail 'Бинарник CLI не подтвердил версию.'
-    prepare_xray "$arch" "$temporary" "$xray"
+    if [[ -n $xray ]]; then
+        prepare_xray "$arch" "$temporary" "$xray"
+    fi
 
     if ! id vpnpanel >/dev/null 2>&1; then
         useradd --system --user-group --home-dir "$DATA_DIR" --shell /usr/sbin/nologin vpnpanel
@@ -343,10 +338,10 @@ main() {
         --property="EnvironmentFile=$CONFIG_DIR/panel.env" \
         --property="WorkingDirectory=$DATA_DIR" --property=UMask=0077 \
         "$INSTALL_DIR/vpnpanel" -db "$DATA_DIR/panel.db" \
-        -base-path "$prefix" -connection-url "$connection_url") || \
-        fail 'Не удалось создать строку подключения узла.'
+        -base-path "$prefix" -connection-url "$connection_url") || connection_code=''
     systemctl enable --now vpnpanel.service
     systemctl is-active --quiet vpnpanel.service || fail 'Служба не запустилась. Проверьте journalctl -u vpnpanel.'
+    [[ -n $connection_code ]] || fail 'Служба запущена, но не удалось создать строку подключения узла.'
 
     printf '\nVPNPanel %s установлен.\n' "$version"
     printf 'Бинарник: %s/vpnpanel\nБаза: %s/panel.db\n' "$INSTALL_DIR" "$DATA_DIR"
