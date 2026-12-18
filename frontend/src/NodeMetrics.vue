@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Select from 'primevue/select'
 import { computed, ref } from 'vue'
 import { ArrowDownLeft, ArrowUpRight, Cpu, HardDrive } from 'lucide-vue-next'
 import TrafficChart from './TrafficChart.vue'
@@ -19,10 +20,10 @@ const timestamps = computed(() => visible.value.map(sample => sample.sampled_at)
 const cpuPoints = computed<[number[], (number | null)[]]>(() => [timestamps.value, visible.value.map(sample => sample.cpu)])
 const memoryPoints = computed<[number[], (number | null)[]]>(() => [timestamps.value, visible.value.map(sample => sample.memory)])
 const trafficPoints = computed<[number[], (number | null)[], (number | null)[]]>(() => [timestamps.value, visible.value.map(sample => sample.rx), visible.value.map(sample => sample.tx)])
-const percent = (value?: number | null) => value == null ? '—' : Math.round(value) + ' %'
+const percent = (value?: number | null) => value == null ? '-' : Math.round(value) + ' %'
 const gib = (bytes: number) => (bytes / 1024 ** 3).toFixed(1) + ' ГиБ'
 function speed(bytes?: number | null) {
-  if (bytes == null) return '—'
+  if (bytes == null) return '-'
   if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' МиБ/с'
   if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' КиБ/с'
   return Math.round(bytes) + ' Б/с'
@@ -31,9 +32,7 @@ function speed(bytes?: number | null) {
 
 <template>
   <label class="metrics-period">Период
-    <select v-model="period">
-      <option v-for="minutes in [1, 2, 5]" :key="minutes" :value="minutes">{{ minutes }} мин</option>
-    </select>
+    <Select v-model="period" :options="[1, 2, 5].map(value => ({ value, label: value + ' мин' }))" option-label="label" option-value="value" aria-label="Период" checkmark />
   </label>
   <div class="resource-panels">
     <article class="panel traffic">

@@ -18,7 +18,7 @@ export type ProviderQuota = QuotaSettings & {
 export const xrayStates: Record<string, string> = {
   running: 'Работает',
   waiting: 'Ожидает конфигурацию',
-  unassigned: 'Нет назначения',
+  unassigned: 'Нет конфига',
   error: 'Ошибка',
   not_configured: 'Не подключён',
   quota_exceeded: 'Остановлен по лимиту провайдера',
