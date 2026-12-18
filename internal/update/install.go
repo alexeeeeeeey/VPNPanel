@@ -24,41 +24,19 @@ func (m *Manager) installClaimed(ctx context.Context) (err error) {
 			m.status.Updating = false
 		}
 	}()
-	r, err := m.latest(ctx)
+	state, files, err := m.checkRelease(ctx)
+	if err != nil || !state.Available {
+		return err
+	}
+	sums, err := m.download(ctx, files.checksumURL, 64<<10)
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	m.status.Latest = r.Tag
-	m.status.Available = newer(r.Tag, m.status.Current)
-	m.status.LastChecked = time.Now().Unix()
-	available := m.status.Available
-	m.mu.Unlock()
-	if !available {
-		return nil
-	}
-	name := "vpnpanel-" + m.platform + "-" + m.arch
-	binaryURL, checksumURL := "", ""
-	for _, a := range r.Assets {
-		switch a.Name {
-		case name:
-			binaryURL = a.URL
-		case "SHA256SUMS":
-			checksumURL = a.URL
-		}
-	}
-	if binaryURL == "" || checksumURL == "" {
-		return fmt.Errorf("в релизе %s отсутствует %s или SHA256SUMS", r.Tag, name)
-	}
-	sums, err := m.download(ctx, checksumURL, 64<<10)
+	expected, err := checksum(sums, files.name)
 	if err != nil {
 		return err
 	}
-	expected, err := checksum(sums, name)
-	if err != nil {
-		return err
-	}
-	data, err := m.download(ctx, binaryURL, maxBinarySize)
+	data, err := m.download(ctx, files.binaryURL, maxBinarySize)
 	if err != nil {
 		return err
 	}
@@ -89,7 +67,7 @@ func (m *Manager) installClaimed(ctx context.Context) (err error) {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = m.verify(ctx, staged, r.Tag); err != nil {
+	if err = m.verify(ctx, staged, state.Latest); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {

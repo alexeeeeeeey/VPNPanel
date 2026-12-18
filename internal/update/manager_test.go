@@ -122,7 +122,7 @@ func TestNoDowngrade(t *testing.T) {
 		}
 	}
 }
-func TestMissingRepositoryAndCheckCache(t *testing.T) {
+func TestManualCheckRefreshesMissingRelease(t *testing.T) {
 	m := New("v1.0.0", "")
 	calls := 0
 	m.client = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
@@ -135,10 +135,27 @@ func TestMissingRepositoryAndCheckCache(t *testing.T) {
 			t.Fatalf("unexpected state: %+v %v", state, err)
 		}
 	}
-	if calls != 1 {
-		t.Fatalf("cache missed: %d", calls)
+	if calls != 2 {
+		t.Fatalf("requests: %d", calls)
 	}
 }
+func TestCheckRetriesIncompleteRelease(t *testing.T) {
+	m, _ := fixture(t, "v0.0.3+ui.00e3b88e", true)
+	complete := m.client.Transport
+	m.client.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tag_name":"v1.1.0","assets":[]}`))}, nil
+	})
+	state, err := m.Check(t.Context())
+	if err == nil || state.Available || state.Latest != "v1.1.0" || !strings.Contains(state.Error, "vpnpanel-linux-amd64") {
+		t.Fatalf("unexpected incomplete release: %+v", state)
+	}
+	m.client.Transport = complete
+	state, err = m.Check(t.Context())
+	if err != nil || !state.Available || state.Error != "" {
+		t.Fatalf("complete release not detected: %+v", state)
+	}
+}
+
 func TestOnlyStableNewerVersions(t *testing.T) {
 	for _, tc := range []struct {
 		latest, current string

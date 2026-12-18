@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"runtime"
@@ -84,26 +85,46 @@ func newer(latest, current string) bool {
 	return stable(latest) && semver.IsValid(right) && semver.Compare(left, right) > 0
 }
 func (m *Manager) Check(ctx context.Context) (Status, error) {
+	state, _, err := m.checkRelease(ctx)
+	return state, err
+}
+
+type releaseFiles struct {
+	name, binaryURL, checksumURL string
+}
+
+func (m *Manager) checkRelease(ctx context.Context) (Status, releaseFiles, error) {
 	m.checking.Lock()
 	defer m.checking.Unlock()
-	if state := m.Status(); state.LastChecked != 0 && time.Since(time.Unix(state.LastChecked, 0)) < time.Minute {
-		if state.Error != "" {
-			return state, errors.New(state.Error)
-		}
-		return state, nil
-	}
 	r, err := m.latest(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var files releaseFiles
+	available := err == nil && newer(r.Tag, m.status.Current)
+	if available && m.status.Installable {
+		files.name = "vpnpanel-" + m.platform + "-" + m.arch
+		for _, a := range r.Assets {
+			switch a.Name {
+			case files.name:
+				files.binaryURL = a.URL
+			case "SHA256SUMS":
+				files.checksumURL = a.URL
+			}
+		}
+		if files.binaryURL == "" {
+			err = fmt.Errorf("в релизе %s отсутствует %s", r.Tag, files.name)
+		} else if files.checksumURL == "" {
+			err = fmt.Errorf("в релизе %s отсутствует SHA256SUMS", r.Tag)
+		}
+	}
 	m.status.LastChecked = time.Now().Unix()
+	m.status.Latest = r.Tag
+	m.status.Available = available && err == nil
 	m.status.Error = ""
 	if err != nil {
 		m.status.Error = err.Error()
-		return m.status, err
 	}
-	m.status.Latest = r.Tag
-	m.status.Available = newer(r.Tag, m.status.Current)
-	return m.status, nil
+	return m.status, files, err
 }
 func (m *Manager) claim() bool {
 	m.mu.Lock()
