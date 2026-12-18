@@ -21,8 +21,12 @@ type Identity struct {
 }
 
 func (s *Store) Identity() (Identity, error) {
+	return s.identity(context.Background())
+}
+
+func (s *Store) identity(ctx context.Context) (Identity, error) {
 	var result Identity
-	err := s.DB.QueryRow("SELECT uuid,name,url FROM node_identity WHERE singleton=1").Scan(&result.ID, &result.Name, &result.URL)
+	err := s.DB.QueryRowContext(ctx, "SELECT uuid,name,url FROM node_identity WHERE singleton=1").Scan(&result.ID, &result.Name, &result.URL)
 	return result, err
 }
 

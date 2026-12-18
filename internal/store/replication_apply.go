@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 )
+
+var ErrSnapshotAhead = errors.New("snapshot starts after local checkpoint")
 
 type recordID struct{ kind, owner, key string }
 
@@ -29,7 +32,7 @@ func (s *Store) ApplyReplication(ctx context.Context, page ReplicationPage) erro
 	if len(page.Operations) == 0 && page.Snapshot == nil {
 		return nil
 	}
-	identity, err := s.Identity()
+	identity, err := s.identity(ctx)
 	if err != nil {
 		return err
 	}
@@ -49,7 +52,7 @@ func (s *Store) ApplyReplication(ctx context.Context, page ReplicationPage) erro
 			return err
 		}
 		if current < snap.After {
-			return fmt.Errorf("snapshot starts after local checkpoint")
+			return ErrSnapshotAhead
 		}
 		if snap.Origin == identity.ID && snap.Through > current {
 			return fmt.Errorf("unexpected snapshot from local origin")

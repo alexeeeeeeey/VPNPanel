@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
@@ -25,6 +26,10 @@ func exchangeReplication(w http.ResponseWriter, r *http.Request, s *store.Store)
 		return
 	}
 	if err := s.ApplyReplication(r.Context(), request.Page); err != nil {
+		if errors.Is(err, store.ErrSnapshotAhead) {
+			httpx.Fail(w, http.StatusPreconditionFailed, err.Error())
+			return
+		}
 		httpx.Fail(w, 409, err.Error())
 		return
 	}

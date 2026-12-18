@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"math/rand/v2"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,12 +20,34 @@ import (
 )
 
 type replicationPeer struct {
-	peer    Peer
-	have    store.VersionVector
-	due     time.Time
-	delay   time.Duration
-	running bool
-	failed  bool
+	peer      Peer
+	have      store.VersionVector
+	due       time.Time
+	delay     time.Duration
+	running   bool
+	lastError string
+}
+
+type retryError struct {
+	status int
+	after  time.Duration
+}
+
+func (e retryError) Error() string {
+	if e.status == http.StatusRequestEntityTooLarge {
+		return fmt.Sprintf("HTTP 413: check proxy request body limit (need %d bytes)", store.ReplicationWireLimit)
+	}
+	return fmt.Sprintf("HTTP %d", e.status)
+}
+
+func retryDelay(value string) time.Duration {
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(0, time.Until(at))
+	}
+	return 0
 }
 
 type exchangeResult struct {
@@ -61,6 +85,7 @@ func Run(ctx context.Context, s *store.Store) {
 			}
 			current, err := replicationPeers(ctx, s)
 			if err != nil {
+				log.Printf("replication peers: %v", err)
 				continue
 			}
 			for id, p := range current {
@@ -103,22 +128,30 @@ func (p *replicationPeer) finish(r exchangeResult) {
 	p.running = false
 	switch {
 	case r.err != nil:
-		if !p.failed {
+		if p.lastError != r.err.Error() {
 			log.Printf("replication with %q: %v", p.peer.ID, r.err)
 		}
-		p.failed = true
+		p.lastError = r.err.Error()
+		if errors.Is(r.err, store.ErrSnapshotAhead) {
+			p.have = nil
+		}
 		p.delay = min(2*p.delay, 2*time.Minute)
 	case r.busy:
-		p.failed = false
+		p.lastError = ""
 		p.delay = time.Second
 	default:
-		p.failed = false
+		p.lastError = ""
 		p.delay = min(2*p.delay, 20*time.Second)
 	}
 	if r.err == nil {
 		p.have = r.have
 	}
-	p.due = time.Now().Add(p.delay + time.Duration(rand.Int64N(int64(p.delay/4))))
+	delay := p.delay + time.Duration(rand.Int64N(int64(p.delay/4)))
+	var retry retryError
+	if errors.As(r.err, &retry) {
+		delay = max(delay, retry.after)
+	}
+	p.due = time.Now().Add(delay)
 }
 
 func replicationPeers(ctx context.Context, s *store.Store) (map[string]Peer, error) {
@@ -140,9 +173,11 @@ func replicationPeers(ctx context.Context, s *store.Store) (map[string]Peer, err
 	return peers, rows.Err()
 }
 
-var replicationClient = &http.Client{Transport: Transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var replicationClient = &http.Client{Transport: Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func exchange(ctx context.Context, s *store.Store, p Peer, remoteHave store.VersionVector) (store.VersionVector, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	have, err := s.ReplicationVector(ctx)
 	if err != nil {
 		return nil, false, err
@@ -168,15 +203,27 @@ func exchange(ctx context.Context, s *store.Store, p Peer, remoteHave store.Vers
 		return nil, false, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("HTTP %d", response.StatusCode)
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusPreconditionFailed:
+		return nil, false, store.ErrSnapshotAhead
+	default:
+		retry := retryError{status: response.StatusCode}
+		switch response.StatusCode {
+		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			retry.after = retryDelay(response.Header.Get("Retry-After"))
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge:
+			retry.after = 2 * time.Minute
+		}
+		return nil, false, retry
 	}
 	var reply store.ReplicationRequest
-	decoder := json.NewDecoder(io.LimitReader(response.Body, store.ReplicationWireLimit+1))
+	limited := &io.LimitedReader{R: response.Body, N: store.ReplicationWireLimit + 1}
+	decoder := json.NewDecoder(limited)
 	if err = decoder.Decode(&reply); err != nil {
 		return nil, false, err
 	}
-	if reply.Have == nil || decoder.Decode(new(any)) != io.EOF {
+	if reply.Have == nil || decoder.Decode(new(any)) != io.EOF || limited.N == 0 {
 		return nil, false, fmt.Errorf("invalid replication reply")
 	}
 	if err = s.ApplyReplication(ctx, reply.Page); err != nil {

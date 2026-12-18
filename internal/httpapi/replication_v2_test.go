@@ -85,3 +85,25 @@ func TestIncrementalExchangeRetriesLostAcknowledgment(t *testing.T) {
 		t.Fatalf("retry changed materialized data: %+v %v", templates, err)
 	}
 }
+
+func TestExchangeRejectsSnapshotStartingBeyondProgress(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	snapshot := &store.SnapshotRange{Origin: store.UUID(), After: 5, Through: 10}
+	body, err := json.Marshal(store.ReplicationRequest{Page: store.ReplicationPage{Snapshot: snapshot}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	exchangeReplication(w, httptest.NewRequest(http.MethodPost, "/sync", bytes.NewReader(body)), s)
+	if w.Code != http.StatusPreconditionFailed {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	have, err := s.ReplicationVector(t.Context())
+	if err != nil || have[snapshot.Origin] != 0 {
+		t.Fatalf("unexpected checkpoint: %v, %v", have, err)
+	}
+}

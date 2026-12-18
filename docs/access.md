@@ -16,6 +16,7 @@
 server {
     listen 203.0.113.10:8090 ssl;
     server_name panel.example.com;
+    client_max_body_size 8m;
 
     ssl_certificate     /etc/letsencrypt/live/panel.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/panel.example.com/privkey.pem;
