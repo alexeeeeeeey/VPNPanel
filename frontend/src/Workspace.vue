@@ -272,14 +272,17 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
           <Select v-if="tab === 'configs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
             option-label="label" option-value="value" aria-label="Сервер Xray" :disabled="busy" checkmark
             :filter="nodes.length > 8" filter-placeholder="Поиск сервера" @update:model-value="selectNode" />
-          <Button v-if="tab === 'overview'" class="secondary" :disabled="!online || checkingUpdate || selectedUpdate?.updating" @click="checkUpdate">
-            <RefreshCw :size="16" /> {{ checkingUpdate ? 'Проверяем…' : 'Проверить обновления' }}
-          </Button>
-          <Button v-if="tab === 'overview' && (selectedUpdate?.available || selectedUpdate?.updating)" class="secondary"
-            :disabled="!online || !selectedUpdate?.installable || selectedUpdate?.updating"
-            :title="selectedUpdate?.installable ? '' : 'Автоматическая установка доступна на Linux'" @click="installUpdate">
-            <ArrowDownToLine :size="16" /> {{ selectedUpdate?.updating ? 'Обновляем…' : 'Обновить до ' + selectedUpdate?.latest }}
-          </Button>
+          <div v-if="tab === 'overview'" class="update-actions">
+            <Button v-if="selectedUpdate?.available || selectedUpdate?.updating" class="secondary"
+              :disabled="!online || !selectedUpdate?.installable || selectedUpdate?.updating || checkingUpdate"
+              :title="selectedUpdate?.installable ? '' : 'Автоматическая установка доступна на Linux'" @click="installUpdate">
+              <ArrowDownToLine :size="16" /> {{ selectedUpdate?.updating ? 'Обновляем…' : 'Обновить до ' + selectedUpdate?.latest }}
+            </Button>
+            <Button class="secondary check-update" title="Проверить обновления" aria-label="Проверить обновления"
+              :aria-busy="checkingUpdate" :disabled="!online || checkingUpdate || selectedUpdate?.updating" @click="checkUpdate">
+              <RefreshCw :size="16" /><span>Проверить обновления</span>
+            </Button>
+          </div>
         </header>
         <section v-if="tab === 'overview'" class="panel card node-picker" aria-label="Выбор сервера">
           <h2>Серверы</h2>

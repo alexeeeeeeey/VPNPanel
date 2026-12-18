@@ -106,6 +106,15 @@ button:not(:disabled) {
 .page-header {
   margin-bottom: 20px; flex-wrap: wrap;
 }
+.update-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .check-update[aria-busy="true"] svg { animation: checking-update 1s linear infinite; }
+  @keyframes checking-update { to { transform: rotate(360deg); } }
+}
+@media (max-width: 480px) {
+  .update-actions .check-update { width: var(--control); padding: 0; }
+  .check-update span { display: none; }
+}
 h1 {
   margin: 0;
   font-size: clamp(24px, 3vw, 32px);
