@@ -69,15 +69,17 @@ type UpdateStatus = { current: string; latest: string; available: boolean; insta
 const updates = ref<Record<string, UpdateStatus>>({})
 const selectedUpdate = computed(() => updates.value[selectedNode.value])
 async function checkUpdate() {
+  const target = selectedNode.value
   checkingUpdate.value = true
   error.value = ''
   notice.value = ''
   try {
-    const update = await api<UpdateStatus>('/update', 'GET', undefined, selectedNode.value)
-    updates.value[selectedNode.value] = update
+    const update = await api<UpdateStatus>('/update', 'GET', undefined, target)
+    updates.value[target] = update
+    if (target !== selectedNode.value) return
     notice.value = update.available ? 'Доступна версия ' + update.latest : update.latest ? 'Установлена актуальная версия' : 'Опубликованных релизов пока нет'
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Не удалось проверить обновления'
+    if (target === selectedNode.value) error.value = cause instanceof Error ? cause.message : 'Не удалось проверить обновления'
   } finally {
     checkingUpdate.value = false
   }
