@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import NoticeStack from './NoticeStack.vue'
-import { FileJson, LayoutDashboard, LogOut, Rss, Server, Users } from 'lucide-vue-next'
+import Toast from 'primevue/toast'
+import { FileJson, Files, LayoutDashboard, LogOut, Rss, Server, Users } from 'lucide-vue-next'
 
 const logoutURL = new URL('logout', document.baseURI).pathname
 
 const pages = [
   { to: '/', label: 'Обзор', icon: LayoutDashboard },
   { to: '/subscriptions', label: 'Подписки', icon: Rss },
-  { to: '/configs', label: 'Конфиги', icon: FileJson },
+  { to: '/configs', label: "Конфиг Xray", icon: FileJson },
+  { to: "/user-configs", label: "Пользовательские конфиги", icon: Files },
   { to: '/users', label: 'Пользователи', icon: Users },
   { to: '/servers', label: 'Серверы', icon: Server },
 ]
@@ -29,5 +30,5 @@ const pages = [
     </aside>
     <main class="main"><RouterView /></main>
   </div>
-  <NoticeStack />
+  <Toast position="top-right" :base-z-index="3000" />
 </template>

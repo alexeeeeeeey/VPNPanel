@@ -2,6 +2,9 @@ import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import Workspace from './Workspace.vue'
+import PrimeVue from 'primevue/config'
+import Aura from '@primeuix/themes/aura'
+import ToastService from 'primevue/toastservice'
 import './style.css'
 
 const router = createRouter({
@@ -9,6 +12,7 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'overview', component: Workspace },
     { path: '/configs', name: 'configs', component: Workspace },
+    { path: '/user-configs', name: 'clients', component: Workspace },
     { path: '/servers', name: 'servers', component: Workspace },
     { path: '/users', name: 'users', component: Workspace },
     { path: '/subscriptions', name: 'subscriptions', component: Workspace },
@@ -16,5 +20,13 @@ const router = createRouter({
   ],
 })
 
-createApp(App).use(router).mount('#app')
+document.documentElement.classList.add('app-dark')
+createApp(App)
+  .use(PrimeVue, {
+    theme: { preset: Aura, options: { darkModeSelector: '.app-dark', cssLayer: { name: 'primevue', order: 'theme, base, primevue, components, utilities' } } },
+    locale: { emptyMessage: 'Нет записей', emptyFilterMessage: 'Нет совпадений', aria: { close: 'Закрыть' } },
+  })
+  .use(ToastService)
+  .use(router)
+  .mount('#app')
 

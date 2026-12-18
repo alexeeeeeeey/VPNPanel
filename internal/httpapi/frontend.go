@@ -24,7 +24,7 @@ func MountFrontend(r chi.Router, web fs.FS, prefix string) {
 	}
 	r.Get("/", spa)
 	r.Head("/", spa)
-	for _, path := range []string{"/configs", "/servers", "/users", "/subscriptions"} {
+	for _, path := range []string{"/configs", "/user-configs", "/servers", "/users", "/subscriptions"} {
 		for _, page := range []string{path, path + "/"} {
 			r.Get(page, spa)
 			r.Head(page, spa)

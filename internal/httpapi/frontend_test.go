@@ -23,7 +23,7 @@ func TestFrontendFromFilesystem(t *testing.T) {
 			if prefix != "" {
 				handler = http.StripPrefix(prefix, router)
 			}
-			for _, route := range []string{"/", "/configs", "/servers/", "/users", "/subscriptions/"} {
+			for _, route := range []string{"/", "/configs", "/user-configs", "/servers/", "/users", "/subscriptions/"} {
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, prefix+route, nil))
 				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `<base href="`+prefix+`/">`) {
