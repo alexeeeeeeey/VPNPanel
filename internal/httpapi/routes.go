@@ -47,7 +47,7 @@ func New(deps Dependencies) *chi.Mux {
 		mountVariables(r, s)
 		mountReplication(r, s)
 		mountAssignment(r, s)
-		mountXrayConfig(r, s)
+		mountXrayConfig(r, s, deps.Collector.Address())
 		mountTemplateOrder(r, s)
 		mountActivity(r, s)
 		mountSubscriptions(r, deps.Subscriptions)

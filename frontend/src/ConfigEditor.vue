@@ -3,9 +3,11 @@ import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
-import { ArrowDownToLine, ArrowLeft, Braces, Copy, Maximize2, Minimize2, Save, Trash2, Upload } from 'lucide-vue-next'
+import { ArrowDownToLine, ArrowLeft, Braces, Copy, Maximize2, Minimize2, RotateCcw, Save, Trash2, Upload } from 'lucide-vue-next'
 import { api } from './api'
 import { useNotify } from './notices'
+import XrayStatsHint from './XrayStatsHint.vue'
+import { defaultConfig } from './configDefaults'
 import ConfigLibrary from './ConfigLibrary.vue'
 import PanelVariables from './PanelVariables.vue'
 import { xrayStates } from './providerQuota'
@@ -35,22 +37,13 @@ watch(() => props.users, users => {
 }, { immediate: true })
 watch([body, user], () => { output.value = '' })
 watch(() => props.runtimeError, message => { if (message) notify(message, true) }, { immediate: true })
-const samples = {
-  client: JSON.stringify({ outbounds: [
-    { tag: 'main', protocol: 'vless', settings: { vnext: [{ address: 'vpn.example.com', port: 443, users: [{ id: '&UUID', encryption: 'none' }] }] } },
-    { tag: 'limited', protocol: 'vless', settings: { vnext: [{ address: 'limited.example.com', port: 443, users: [{ id: '&UUID_LIMITED', encryption: 'none' }] }] } },
-  ] }, null, 2),
-  server: JSON.stringify({ inbounds: [
-    { tag: 'main', listen: '127.0.0.1', port: 10001, protocol: 'vless', settings: { clients: '&CLIENTS_MAIN', decryption: 'none' } },
-    { tag: 'limited', listen: '127.0.0.1', port: 10002, protocol: 'vless', settings: { clients: '&CLIENTS_LIMITED', decryption: 'none' } },
-  ], outbounds: [{ protocol: 'freedom', tag: 'direct' }] }, null, 2),
-}
+const address = ref('')
 function load(item?: Template) {
   if (dirty.value && !window.confirm('Отбросить изменения конфига?')) return
   openTemplate(item)
 }
 function openTemplate(item?: Template) {
-  saved.value = item ?? { id: '', name: '', kind, body: samples[kind] }
+  saved.value = item ?? { id: '', name: '', kind, body: defaultConfig(kind, address.value) }
   name.value = saved.value.name
   body.value = saved.value.body
   output.value = ''
@@ -74,7 +67,8 @@ async function run(task: () => Promise<void>) {
 function init() {
   if (props.client) return load(clients.value[0])
   return run(async () => {
-    const current = await api<{ body: string }>('/xray-config', 'GET', undefined, props.node)
+    const current = await api<{ body: string; api_address: string }>('/xray-config', 'GET', undefined, props.node)
+    address.value = current.api_address ?? ''
     load(current.body ? { id: 'xray', name: '', kind, body: current.body } : undefined)
   })
 }
@@ -129,6 +123,11 @@ async function copy() {
   try { await navigator.clipboard.writeText(output.value); notify('JSON скопирован') }
   catch { notify('Не удалось скопировать JSON', true) }
 }
+function useDefault() {
+  if (window.confirm('Заменить текст редактора шаблоном VLESS + RAW + REALITY + Vision? Изменения вступят в силу после сохранения.')) {
+    body.value = defaultConfig(kind, address.value)
+  }
+}
 function importConfig(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -163,6 +162,8 @@ function importConfig(event: Event) {
               <Upload :size="16" /><span class="sr-only">Импортировать JSON</span>
               <input class="sr-only" type="file" accept=".json,application/json" :disabled="busy" @change="importConfig">
             </label>
+            <Button v-if="!output" class="icon-button" title="Вставить шаблон VLESS + RAW + REALITY + Vision"
+              aria-label="Вставить стандартный шаблон" :disabled="busy" @click="useDefault"><RotateCcw :size="16" /></Button>
             <Button v-if="client && saved?.id && !output" class="icon-button user-delete" title="Удалить конфиг"
               aria-label="Удалить конфиг" :disabled="busy" @click="deleteConfig"><Trash2 :size="16" /></Button>
             <Button class="icon-button" :aria-label="expanded ? 'Свернуть редактор' : 'Развернуть редактор'" :aria-pressed="expanded" @click="expanded = !expanded">
@@ -171,7 +172,7 @@ function importConfig(event: Event) {
           </div>
         </header>
         <div v-show="!output" class="editor-source" :inert="busy">
-          <JsonEditor :key="saved?.id" v-model="body" />
+          <JsonEditor :kind="kind" :key="saved?.id" v-model="body" />
         </div>
         <pre v-if="output" class="built-json" tabindex="0" aria-label="Собранный JSON">{{ output }}</pre>
         <footer v-if="!output" class="editor-footer">
@@ -193,6 +194,7 @@ function importConfig(event: Event) {
         <ConfigLibrary :templates="templates" :selected="saved?.id || ''" :busy="busy" @select="load" @create="load()" :refresh="refresh" />
       </section>
       <PanelVariables ref="variables" :node="node" :source="body" :local-preview="client" @saved="output = ''" />
+      <XrayStatsHint v-if="!client" :address="address" />
     </aside>
   </div>
 </template>

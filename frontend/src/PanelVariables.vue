@@ -2,6 +2,8 @@
 import Textarea from 'primevue/textarea'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
+import { systemNames as system } from './configDefaults'
+import ConfigHints from './ConfigHints.vue'
 import { api } from './api'
 import Notice from './Notice.vue'
 import { computed, onMounted, ref } from 'vue'
@@ -17,7 +19,6 @@ let original: Record<string, unknown> = {}
 const baseline = ref('[]')
 const dirty = computed(() => baseline.value !== JSON.stringify(rows.value))
 defineExpose({ dirty, busy })
-const system = new Set(['UUID', 'UUID_LIMITED', 'USER_UUID', 'USER_UUID_LIMITED', 'CLIENTS_MAIN', 'CLIENTS_LIMITED'])
 const required = computed(() => [...new Set([...props.source.matchAll(/[$&]([A-Z][A-Z0-9_]{0,63})/g)].map(match => match[1]).filter(name => !system.has(name)))].sort())
 const fields = computed(() => {
   const result = [...rows.value]
@@ -77,11 +78,16 @@ onMounted(load)
 </script>
 
 <template>
+  <ConfigHints :kind="localPreview ? 'client' : 'server'" />
   <section class="panel card config-settings">
     <h2>{{ localPreview ? 'Переменные этой панели' : 'Переменные' }}</h2>
     <Notice :text="error" error />
     <Notice :text="notice" />
     <form v-if="loaded" @submit.prevent="save">
+      <div class="variable-add">
+        <InputText v-model="newName" aria-label="Имя новой переменной" placeholder="CUSTOM" :disabled="busy" @keydown.enter.prevent="add" />
+        <Button type="button" class="secondary" :disabled="busy || !newName.trim()" aria-label="Добавить переменную" @click="add"><Plus :size="16" /></Button>
+      </div>
       <div v-for="row in fields" :key="row.name" class="variable-row">
         <div class="variable-row-header">
           <label :for="'variable-' + row.name"><code>{{ '$' + row.name }}</code><span v-if="required.includes(row.name)" class="subtle"> *</span></label>
@@ -90,10 +96,6 @@ onMounted(load)
         <div class="variable-value">
           <Textarea :id="'variable-' + row.name" :model-value="row.value" :disabled="busy" :rows="Math.min(12, row.value.split('\n').length)" spellcheck="false" placeholder="Не задано" @update:model-value="edit(row, $event ?? '')" />
         </div>
-      </div>
-      <div class="variable-add">
-        <InputText v-model="newName" aria-label="Имя новой переменной" placeholder="CUSTOM" :disabled="busy" @keydown.enter.prevent="add" />
-        <Button type="button" class="secondary" :disabled="busy || !newName.trim()" aria-label="Добавить переменную" @click="add"><Plus :size="16" /></Button>
       </div>
       <Button type="submit" class="secondary" :disabled="busy || !dirty"><Save :size="16" /> Сохранить переменные</Button>
     </form>

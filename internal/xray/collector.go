@@ -36,6 +36,8 @@ type UsageStatus struct {
 	OnlineError string `json:"online_error"`
 }
 
+func (c *Collector) Address() string { return c.address }
+
 func (collector *Collector) Status() UsageStatus {
 	collector.mu.Lock()
 	defer collector.mu.Unlock()

@@ -16,6 +16,7 @@ var variableName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 func mountVariables(r chi.Router, s *store.Store) {
 	r.Get("/variables", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		raw, _, err := assignment.Variables(req.Context(), s)
 		if err != nil {
 			httpx.Fail(w, 500, "Не удалось загрузить переменные")
@@ -49,6 +50,6 @@ func mountVariables(r chi.Router, s *store.Store) {
 			httpx.Fail(w, 500, "Не удалось сохранить переменные")
 			return
 		}
-		httpx.Write(w, 200, input)
+		httpx.Write(w, 200, map[string]bool{"ok": true})
 	})
 }

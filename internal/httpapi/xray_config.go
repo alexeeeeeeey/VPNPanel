@@ -13,7 +13,7 @@ import (
 	"vpnpanel/internal/store"
 )
 
-func mountXrayConfig(r chi.Router, s *store.Store) {
+func mountXrayConfig(r chi.Router, s *store.Store, apiAddress string) {
 	type source struct {
 		Body string `json:"body"`
 	}
@@ -24,7 +24,7 @@ func mountXrayConfig(r chi.Router, s *store.Store) {
 			httpx.Fail(w, 500, "Не удалось загрузить конфиг Xray")
 			return
 		}
-		httpx.Write(w, 200, current)
+		httpx.Write(w, 200, map[string]string{"body": current.Body, "api_address": apiAddress})
 	})
 	r.Put("/xray-config", func(w http.ResponseWriter, req *http.Request) {
 		var input source
