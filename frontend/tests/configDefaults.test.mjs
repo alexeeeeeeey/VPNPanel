@@ -8,10 +8,12 @@ test('SelfSNI defaults pair the public VLESS endpoint and keep the API on the se
   const inbound = server.inbounds[0]
   const outbound = client.outbounds[0]
   const peer = outbound.settings.vnext[0]
-  assert.equal(inbound.listen, '&IP_IN')
-  assert.equal(server.outbounds.find(out => out.tag === 'direct').sendThrough, '&IP_OUT')
-  assert.equal(peer.address, '&SERVER_ADDRESS')
-  assert.doesNotMatch(JSON.stringify(client), /&IP_(IN|OUT)/)
+  assert.equal(inbound.listen, '0.0.0.0')
+  assert.equal(inbound.streamSettings.network, 'tcp')
+  assert.equal(outbound.streamSettings.network, 'tcp')
+  assert.equal(peer.address, 'example.com')
+  assert.deepEqual(JSON.stringify(client).match(/[&$][A-Z][A-Z0-9_]*/g), ['&UUID'])
+  assert.equal(outbound.streamSettings.realitySettings.publicKey, '')
   assert.equal(peer.port, inbound.port)
   assert.equal(peer.users[0].id, '&UUID')
   assert.equal(inbound.settings.clients, '&CLIENTS_MAIN')
@@ -42,7 +44,7 @@ test('Vision matches on both sides and server restrictions precede direct forwar
 
 test('client keeps SOCKS local and sends unmatched traffic through VLESS', () => {
   const client = JSON.parse(defaultConfig('client', ''))
-  assert.equal(client.remarks, '&SERVER_ADDRESS')
+  assert.equal(client.remarks, 'example.com')
   assert.equal(client.inbounds.length, 1)
   const [socks] = client.inbounds
   assert.equal(socks.listen, '127.0.0.1')

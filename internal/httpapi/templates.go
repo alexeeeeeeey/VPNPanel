@@ -7,7 +7,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"vpnpanel/internal/assignment"
 	"vpnpanel/internal/config"
 	"vpnpanel/internal/httpx"
 	"vpnpanel/internal/store"
@@ -41,8 +40,14 @@ func mountTemplates(r chi.Router, s *store.Store) {
 			httpx.Fail(w, 400, "Укажите имя и тип шаблона")
 			return
 		}
-		if err := config.ValidateTemplate(t.Body, t.Kind); err != nil {
-			httpx.Fail(w, 400, err.Error())
+		var validationErr error
+		if t.Kind == "client" {
+			_, validationErr = config.RenderClient(t.Body, config.User{Enabled: true, UUID: "validation", LimitedUUID: "validation-limited"})
+		} else {
+			_, validationErr = config.Render(t.Body, nil)
+		}
+		if validationErr != nil {
+			httpx.Fail(w, 400, validationErr.Error())
 			return
 		}
 		var result sql.Result
@@ -103,19 +108,23 @@ func mountTemplates(r chi.Router, s *store.Store) {
 			httpx.Fail(w, 500, "Не удалось прочитать пользователей")
 			return
 		}
-		var selected *config.User
-		for i := range users {
-			if users[i].ID == body.UserID {
-				selected = &users[i]
-				break
+		var out []byte
+		switch body.Kind {
+		case "server":
+			out, err = config.Render(body.Body, users)
+		case "client":
+			var selected config.User
+			for _, user := range users {
+				if user.ID == body.UserID {
+					selected = user
+					break
+				}
 			}
-		}
-		_, variables, err := assignment.Variables(r.Context(), s)
-		if err != nil {
-			httpx.Fail(w, 500, "Не удалось загрузить переменные")
+			out, err = config.RenderClient(body.Body, selected)
+		default:
+			httpx.Fail(w, 400, "Неизвестный тип шаблона")
 			return
 		}
-		out, err := config.RenderWithVariables(body.Body, body.Kind, users, selected, variables)
 		if err != nil {
 			httpx.Fail(w, 400, err.Error())
 			return

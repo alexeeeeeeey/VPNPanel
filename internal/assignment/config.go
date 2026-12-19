@@ -9,16 +9,20 @@ import (
 	"vpnpanel/internal/store"
 )
 
-func Variables(ctx context.Context, s *store.Store) (string, map[string]any, error) {
-	var raw string
-	err := s.DB.QueryRowContext(ctx, "SELECT body FROM panel_variables WHERE id=1").Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		raw = "{}"
-	} else if err != nil {
-		return "", nil, err
+func LegacyVariables(ctx context.Context, s *store.Store, body string) (map[string]any, error) {
+	names, err := config.Requirements(body)
+	if err != nil || len(names) == 0 {
+		return nil, err
 	}
-	values, err := config.Decode(raw)
-	return raw, values, err
+	var raw string
+	err = s.DB.QueryRowContext(ctx, "SELECT body FROM panel_variables WHERE id=1").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return config.Decode(raw)
 }
 
 type State struct {
@@ -46,7 +50,7 @@ func ActiveConfig(ctx context.Context, s *store.Store) (State, []byte) {
 		state.Error = "Серверный конфиг недоступен"
 		return state, nil
 	}
-	_, values, err := Variables(ctx, s)
+	values, err := LegacyVariables(ctx, s, body)
 	if err != nil {
 		state.Error = err.Error()
 		return state, nil
@@ -64,7 +68,7 @@ func ActiveConfig(ctx context.Context, s *store.Store) (State, []byte) {
 		state.Error = err.Error()
 		return state, nil
 	}
-	out, err := config.RenderWithVariables(body, "server", users, nil, values)
+	out, err := config.RenderLegacy(body, users, values)
 	if err != nil {
 		state.Error = err.Error()
 		return state, nil

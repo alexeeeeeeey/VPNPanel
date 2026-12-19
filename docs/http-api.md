@@ -8,22 +8,21 @@
 
 | Метод и путь | Назначение |
 | --- | --- |
-| `GET /state` | Пользователи со сводной активностью и библиотека шаблонов |
+| `GET /state` | Пользователи со сводной активностью и шаблоны |
 | `POST /users` | Создать пользователя |
 | `PATCH /users/{id}`, `DELETE /users/{id}` | Изменить или удалить пользователя по внутреннему ID |
 | `GET /traffic` | [График расхода](activity.md) по всем или выбранным пользователю и узлу |
 | `GET /users/{id}/activity` | Итоги трафика, IP, устройства с HWID и без HWID |
-| `POST /templates` | Создать шаблон без ID или обновить существующий по ID. Если шаблон удалён, вернётся `404` |
-| `DELETE /templates/{id}` | Удалить пользовательский конфиг и его позицию в списке. Для серверного или отсутствующего конфига вернётся `404` |
-| `PUT /template-order` | Заменить порядок шаблонов одного типа |
-| `POST /render` | Собрать JSON с переменными и пользователями узла |
-| `GET /variables`, `PUT /variables` | Прочитать или заменить объект переменных |
+| `POST /templates` | Создать серверный или клиентский шаблон без ID или обновить существующий по ID. Если шаблон удалён, вернётся `404` |
+| `DELETE /templates/{id}` | Удалить клиентский шаблон из библиотеки и порядка выдачи |
+| `PUT /template-order` | Сохранить порядок выдачи |
+| `GET /subscription`, `PUT /subscription` | Прочитать или сохранить настройки слушателя подписок |
+| `POST /render` | Собрать серверный или клиентский JSON со встроенными метками |
 | `GET /xray-config`, `PUT /xray-config` | Получить исходник или сохранить и назначить конфиг текущего узла за одну транзакцию. Поле `body` содержит строку шаблона |
 | `GET /assignment`, `PUT /assignment` | Прочитать или сохранить назначение серверного конфига |
 | `PUT /runtime` | Сохранить `{"enabled":false}` или `{"enabled":true}` для управляемого Xray. Статус узла разделяет настройку `xray_enabled` и фактическое состояние `xray_state` |
 | `GET /logs` | Последние сообщения `entries` в обратном порядке (`at` в мс Unix, `source`, `message`) и статус сборщика `usage` |
 | `GET /runtime`, `GET /usage-status` | Состояние Xray и сборщика статистики |
-| `GET /subscription`, `PUT /subscription` | Прочитать состояние или сохранить настройки слушателя подписок |
 | `GET /nodes`, `POST /nodes` | Список узлов и добавление подключения |
 | `PUT /nodes/{id}`, `DELETE /nodes/{id}` | Изменить или удалить подключение; `PUT /nodes/local` задаёт своё имя и URL |
 | `/nodes/{id}/{endpoint}` | Переслать разрешённый запрос соседу |
@@ -58,9 +57,9 @@
 
 | Метод | Разрешённые пути |
 | --- | --- |
-| GET | `status`, `state`, `update`, `update-status`, `variables`, `assignment`, `xray-config`, `runtime`, `logs`, `provider-quota` |
+| GET | `status`, `state`, `update`, `update-status`, `assignment`, `xray-config`, `runtime`, `logs`, `provider-quota` |
 | POST | `templates`, `render`, `sync`, `update` |
-| PUT | `variables`, `assignment`, `xray-config`, `runtime`, `provider-quota` |
+| PUT | `assignment`, `xray-config`, `runtime`, `provider-quota` |
 
 Этот же список применяется к прокси `/api/nodes/{id}/{endpoint}`. Прокси убирает cookie и входящий Authorization браузера и устанавливает Bearer из записи соседа. Статус доступности в интерфейсе зависит от ответа этого маршрута. Запросы выдачи подписок обслуживаются [отдельным HTTP-сервером](subscriptions.md).
 

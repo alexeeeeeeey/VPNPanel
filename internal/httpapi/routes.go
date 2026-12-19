@@ -17,8 +17,8 @@ import (
 
 type Dependencies struct {
 	Store         *store.Store
-	Provider      *metrics.ProviderMeter
 	Subscriptions *subscription.Service
+	Provider      *metrics.ProviderMeter
 	Sample        func() map[string]any
 	Updater       *update.Manager
 	Context       context.Context
@@ -44,13 +44,10 @@ func New(deps Dependencies) *chi.Mux {
 	})
 	r.Route("/api", func(r chi.Router) {
 		mountNodes(r, s.DB)
-		mountVariables(r, s)
 		mountReplication(r, s)
 		mountAssignment(r, s)
 		mountXrayConfig(r, s, deps.Collector.Address())
-		mountTemplateOrder(r, s)
 		mountActivity(r, s)
-		mountSubscriptions(r, deps.Subscriptions)
 		r.Get("/status", func(w http.ResponseWriter, req *http.Request) {
 			status := deps.Sample()
 			status["provider_quota"] = deps.Provider.Status()
@@ -90,6 +87,8 @@ func New(deps Dependencies) *chi.Mux {
 		mountUpdates(deps.Context, r, deps.Updater)
 		mountUsers(r, s)
 		mountTemplates(r, s)
+		mountTemplateOrder(r, s)
+		mountSubscriptions(r, deps.Subscriptions)
 	})
 	return r
 }

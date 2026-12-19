@@ -7,9 +7,9 @@ import { ArrowDownToLine, ArrowLeft, Braces, Copy, Maximize2, Minimize2, RotateC
 import { api } from './api'
 import { useNotify } from './notices'
 import XrayStatsHint from './XrayStatsHint.vue'
+import ConfigHints from './ConfigHints.vue'
 import { defaultConfig } from './configDefaults'
 import ConfigLibrary from './ConfigLibrary.vue'
-import PanelVariables from './PanelVariables.vue'
 import { xrayStates } from './providerQuota'
 
 const notify = useNotify()
@@ -20,16 +20,14 @@ const props = defineProps<{
   client: boolean; node: string; templates: Template[]; users: { id: string; name: string }[]
   runtime?: string; runtimeError?: string; refresh: () => Promise<void>
 }>()
-const variables = ref<InstanceType<typeof PanelVariables>>()
 const kind = props.client ? 'client' : 'server'
 const busy = ref(false), ready = ref(false), expanded = ref(false)
 const user = ref(''), output = ref(''), name = ref(''), body = ref('')
 const saved = ref<Template>()
 const clients = computed(() => props.templates.filter(t => t.kind === 'client'))
 const dirty = computed(() => saved.value && (saved.value.body !== body.value || saved.value.name !== name.value))
-const unsaved = computed(() => dirty.value || variables.value?.dirty)
 function canLeave() {
-  return !busy.value && !variables.value?.busy && (!unsaved.value || window.confirm('Отбросить несохранённые изменения?'))
+  return !busy.value && (!dirty.value || window.confirm('Отбросить несохранённые изменения?'))
 }
 defineExpose({ canLeave })
 watch(() => props.users, users => {
@@ -38,6 +36,7 @@ watch(() => props.users, users => {
 watch([body, user], () => { output.value = '' })
 watch(() => props.runtimeError, message => { if (message) notify(message, true) }, { immediate: true })
 const address = ref('')
+const legacy = ref(false)
 function load(item?: Template) {
   if (dirty.value && !window.confirm('Отбросить изменения конфига?')) return
   openTemplate(item)
@@ -67,8 +66,9 @@ async function run(task: () => Promise<void>) {
 function init() {
   if (props.client) return load(clients.value[0])
   return run(async () => {
-    const current = await api<{ body: string; api_address: string }>('/xray-config', 'GET', undefined, props.node)
+    const current = await api<{ body: string; api_address: string; legacy?: boolean }>('/xray-config', 'GET', undefined, props.node)
     address.value = current.api_address ?? ''
+    legacy.value = !!current.legacy
     load(current.body ? { id: 'xray', name: '', kind, body: current.body } : undefined)
   })
 }
@@ -85,6 +85,7 @@ function save() {
       const source = body.value
       await api('/xray-config', 'PUT', { body: source }, props.node)
       saved.value = { id: 'xray', name: '', kind, body: source }
+      legacy.value = false
       notify('Конфиг Xray сохранён на сервере')
     }
   })
@@ -124,7 +125,7 @@ async function copy() {
   catch { notify('Не удалось скопировать JSON', true) }
 }
 function useDefault() {
-  if (window.confirm('Заменить текст редактора шаблоном VLESS + RAW + REALITY + Vision? Изменения вступят в силу после сохранения.')) {
+  if (window.confirm('Заменить текст редактора шаблоном VLESS + TCP + REALITY + Vision? Изменения вступят в силу после сохранения.')) {
     body.value = defaultConfig(kind, address.value)
   }
 }
@@ -162,7 +163,7 @@ function importConfig(event: Event) {
               <Upload :size="16" /><span class="sr-only">Импортировать JSON</span>
               <input class="sr-only" type="file" accept=".json,application/json" :disabled="busy" @change="importConfig">
             </label>
-            <Button v-if="!output" class="icon-button" title="Вставить шаблон VLESS + RAW + REALITY + Vision"
+            <Button v-if="!output" class="icon-button" title="Вставить шаблон VLESS + TCP + REALITY + Vision"
               aria-label="Вставить стандартный шаблон" :disabled="busy" @click="useDefault"><RotateCcw :size="16" /></Button>
             <Button v-if="client && saved?.id && !output" class="icon-button user-delete" title="Удалить конфиг"
               aria-label="Удалить конфиг" :disabled="busy" @click="deleteConfig"><Trash2 :size="16" /></Button>
@@ -181,8 +182,8 @@ function importConfig(event: Event) {
             :filter="users.length > 8" filter-placeholder="Поиск пользователя" checkmark />
           <span v-else class="subtle">{{ dirty ? 'Есть изменения' : '' }}</span>
           <div class="editor-actions">
-            <Button class="secondary" :disabled="busy || (client && !user) || variables?.dirty || variables?.busy" @click="render"><Braces :size="16" />Собрать</Button>
-            <Button class="primary" :disabled="busy || (!dirty && !!saved?.id) || (client ? !name.trim() : variables?.dirty || variables?.busy)" @click="save">
+            <Button class="secondary" :disabled="busy || (client && !user)" @click="render"><Braces :size="16" />Собрать</Button>
+            <Button class="primary" :disabled="busy || (!dirty && !!saved?.id && !legacy) || (client && !name.trim())" @click="save">
               <Save :size="16" />{{ client ? 'Сохранить' : 'Сохранить и применить' }}
             </Button>
           </div>
@@ -193,7 +194,7 @@ function importConfig(event: Event) {
       <section v-if="client" class="panel card">
         <ConfigLibrary :templates="templates" :selected="saved?.id || ''" :busy="busy" @select="load" @create="load()" :refresh="refresh" />
       </section>
-      <PanelVariables ref="variables" :node="node" :source="body" :local-preview="client" @saved="output = ''" />
+      <ConfigHints :kind="kind" />
       <XrayStatsHint v-if="!client" :address="address" />
     </aside>
   </div>

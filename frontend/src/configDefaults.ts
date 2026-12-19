@@ -9,11 +9,6 @@ export const builtinHints = {
   },
 }
 
-export const systemNames = new Set([
-  ...Object.values(builtinHints).flatMap(group => Object.keys(group).map(key => key.slice(1))),
-  'USER_UUID', 'USER_UUID_LIMITED',
-])
-
 export function statsConfig(address: string) {
   return {
     stats: {},
@@ -22,7 +17,7 @@ export function statsConfig(address: string) {
   }
 }
 
-const stream = { network: 'raw', security: 'reality' }
+const stream = { network: 'tcp', security: 'reality' }
 const flow = 'xtls-rprx-vision'
 const sniffing = { enabled: true, destOverride: ['http', 'tls', 'quic'], routeOnly: true }
 const direct = { protocol: 'freedom', tag: 'direct' }
@@ -32,18 +27,18 @@ function serverConfig(address: string) {
     log: { access: 'none', loglevel: 'warning' },
     ...statsConfig(address),
     inbounds: [{
-      tag: 'main', listen: '&IP_IN', port: 443, protocol: 'vless',
+      tag: 'main', listen: '0.0.0.0', port: 443, protocol: 'vless',
       settings: { clients: '&CLIENTS_MAIN', decryption: 'none', flow },
       streamSettings: {
         ...stream,
         realitySettings: {
-          target: '127.0.0.1:9443', serverNames: ['&SELF_SNI'],
-          privateKey: '&REALITY_PRIVATE_KEY', shortIds: ['&REALITY_SHORT_ID'],
+          target: '127.0.0.1:9443', serverNames: ['example.com'],
+          privateKey: '', shortIds: [''],
         },
       },
       sniffing,
     }],
-    outbounds: [{ ...direct, sendThrough: '&IP_OUT' }, { tag: 'blocked', protocol: 'blackhole' }],
+    outbounds: [direct, { tag: 'blocked', protocol: 'blackhole' }],
     routing: {
       domainStrategy: 'AsIs',
       rules: [
@@ -55,7 +50,7 @@ function serverConfig(address: string) {
 }
 
 const clientConfig = {
-  remarks: '&SERVER_ADDRESS',
+  remarks: 'example.com',
   inbounds: [{
     tag: 'mixed', listen: '127.0.0.1', port: 10808, protocol: 'socks',
     settings: { auth: 'noauth', udp: true },
@@ -66,15 +61,15 @@ const clientConfig = {
       tag: 'proxy', protocol: 'vless',
       settings: {
         vnext: [{
-          address: '&SERVER_ADDRESS', port: 443,
+          address: 'example.com', port: 443,
           users: [{ id: '&UUID', encryption: 'none', flow }],
         }],
       },
       streamSettings: {
         ...stream,
         realitySettings: {
-          fingerprint: 'chrome', serverName: '&SELF_SNI',
-          password: '&REALITY_PUBLIC_KEY', shortId: '&REALITY_SHORT_ID',
+          fingerprint: 'chrome', serverName: 'example.com',
+          publicKey: '', shortId: '',
         },
       },
     },

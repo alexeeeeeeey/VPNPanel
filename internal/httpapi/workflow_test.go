@@ -52,28 +52,8 @@ func TestUserTemplateWorkflow(t *testing.T) {
 		t.Fatal("invalid generated Sub ID")
 	}
 	request("DELETE", "/api/users/"+generated.ID, "", 200)
-	request("PUT", "/api/variables", `{"body":"{\"PUBLIC_PORT\":443,\"EXAMPLE_VARIABLE\":\"example-value\"}"}`, 200)
-	changes, err := s.Changes(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var replicated bool
-	for _, change := range changes {
-		if change.Table == "panel_variables" && bytes.Contains(change.Data, []byte("example-value")) {
-			replicated = true
-		}
-	}
-	if !replicated {
-		t.Fatal("panel variable missing from replication journal")
-	}
-	if !bytes.Contains(request("POST", "/api/render", `{"kind":"server","body":"{\"key\":\"&EXAMPLE_VARIABLE\"}"}`, 200), []byte("example-value")) {
-		t.Fatal("server key missing")
-	}
-	if !bytes.Contains(request("POST", "/api/render", `{"kind":"client","body":"{\"key\":\"&EXAMPLE_VARIABLE\"}","user_id":"`+user.ID+`"}`, 200), []byte("example-value")) {
-		t.Fatal("client variable substitution failed")
-	}
-	request("PUT", "/api/variables", `{"body":"{\"UUID\":\"overridden\"}"}`, 400)
-	request("POST", "/api/templates", `{"name":"CDN","kind":"client","body":"{\"id\":\"&UUID_LIMITED\",\"port\":\"&PUBLIC_PORT\"}"}`, 200)
+	request("POST", "/api/templates", `{"name":"Custom","kind":"client","body":"{\"port\":\"&CUSTOM_PORT\"}"}`, 400)
+	request("POST", "/api/templates", `{"name":"CDN","kind":"client","body":"{\"id\":\"&UUID_LIMITED\",\"port\":443}"}`, 200)
 	sub := subscription.New(s, subscription.Settings{Enabled: true, Path: "/sub", Title: "VPN"})
 	request("POST", "/api/templates", `{"name":"Direct","kind":"client","body":"{\"id\":\"&UUID\"}"}`, 200)
 	request("POST", "/api/templates", `{"name":"Inbound","kind":"server","body":"{\"clients\":\"&CLIENTS_MAIN\"}"}`, 200)
@@ -92,7 +72,7 @@ func TestUserTemplateWorkflow(t *testing.T) {
 		ID   string
 		Port int
 	}
-	if w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte("example-value")) || json.Unmarshal(w.Body.Bytes(), &profiles) != nil || len(profiles) != 2 ||
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &profiles) != nil || len(profiles) != 2 ||
 		profiles[0].ID != user.LimitedUUID || profiles[0].Port != 443 || profiles[1].ID != user.UUID || w.Header().Get("profile-title") != "base64:VlBO" {
 		t.Fatalf("invalid subscription response: %d", w.Code)
 	}

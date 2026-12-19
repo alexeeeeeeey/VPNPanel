@@ -12,7 +12,7 @@ const statsFragment = `"stats": {},
 
 func TestRawObjectFieldsAreValidatedAfterSubstitution(t *testing.T) {
 	raw := `{"inbounds":[{"clients":$CLIENTS_MAIN}],$XRAY_STATS}`
-	if err := ValidateTemplate(raw, "server"); err != nil {
+	if _, err := Requirements(raw); err != nil {
 		t.Fatal("raw fragment rejected before substitution:", err)
 	}
 	missing, err := Missing(raw, nil)
@@ -20,7 +20,7 @@ func TestRawObjectFieldsAreValidatedAfterSubstitution(t *testing.T) {
 		t.Fatalf("wrong requirements: %v %v", missing, err)
 	}
 	users := []User{{ID: "user", UUID: "main", Enabled: true}}
-	out, err := RenderWithVariables(raw, "server", users, nil, map[string]any{"XRAY_STATS": statsFragment})
+	out, err := RenderLegacy(raw, users, map[string]any{"XRAY_STATS": statsFragment})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +49,11 @@ func TestRawFragmentsRejectInvalidFinalJSONAndDuplicatePolicy(t *testing.T) {
 		{`{"inbounds":[],$EXTRA}`, `"api": {`},
 		{`{"policy":{"system":{"statsInboundUplink":true}},$EXTRA}`, statsFragment},
 	} {
-		if _, err := RenderWithVariables(tc.raw, "server", nil, nil, map[string]any{"EXTRA": tc.fragment}); err == nil {
+		if _, err := RenderLegacy(tc.raw, nil, map[string]any{"EXTRA": tc.fragment}); err == nil {
 			t.Fatalf("invalid or conflicting fragment accepted: %s", tc.fragment)
 		}
 	}
-	_, err := RenderWithVariables(`{"policy":{"foo":"bar"},$EXTRA}`, "server", nil, nil, map[string]any{"EXTRA": statsFragment})
+	_, err := RenderLegacy(`{"policy":{"foo":"bar"},$EXTRA}`, nil, map[string]any{"EXTRA": statsFragment})
 	if err == nil || !strings.Contains(err.Error(), `"policy"`) {
 		t.Fatalf("policy conflict not explained: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestRawArrayFragmentAndLegacyTypedMarkers(t *testing.T) {
 	if err != nil || len(missing) != 1 || missing[0] != "HOST" {
 		t.Fatalf("legacy marker lost: %v %v", missing, err)
 	}
-	out, err := RenderWithVariables(raw, "server", nil, nil, map[string]any{"ROUTES": `{"tag":"a"},{"tag":"b"}`, "HOST": "vpn.example.com"})
+	out, err := RenderLegacy(raw, nil, map[string]any{"ROUTES": `{"tag":"a"},{"tag":"b"}`, "HOST": "vpn.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
