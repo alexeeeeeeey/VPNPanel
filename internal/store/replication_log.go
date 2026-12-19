@@ -33,8 +33,14 @@ const replicationPageBytes = 1 << 20
 const ReplicationWireLimit = 8 << 20
 
 type ReplicationRequest struct {
-	Have VersionVector   `json:"have"`
-	Page ReplicationPage `json:"page"`
+	Have   VersionVector       `json:"have"`
+	Page   ReplicationPage     `json:"page"`
+	Sender *ReplicationContact `json:"sender,omitempty"`
+}
+
+type ReplicationContact struct {
+	Identity
+	Key string `json:"key"`
 }
 
 // Each SQL mutation and its operation commit together, including writes made by

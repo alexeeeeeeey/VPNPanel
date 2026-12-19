@@ -193,35 +193,13 @@ func mountNodes(r chi.Router, db *sql.DB) {
 				return
 			}
 		} else {
-			tx, err := db.BeginTx(req.Context(), nil)
-			if err != nil {
-				httpx.Fail(w, 500, "Не удалось сохранить сервер")
-				return
-			}
-			defer tx.Rollback()
-			result, err := tx.ExecContext(req.Context(), "UPDATE panel_nodes SET name=?,url=?,api_key=? WHERE id=?", p.Name, p.URL, p.Key, id)
+			result, err := db.ExecContext(req.Context(), "UPDATE panel_nodes SET name=?,url=?,api_key=? WHERE id=?", p.Name, p.URL, p.Key, id)
 			if err != nil {
 				httpx.Fail(w, 500, "Не удалось сохранить сервер")
 				return
 			}
 			if count, _ := result.RowsAffected(); count == 0 {
 				httpx.Fail(w, 404, "Сервер не найден")
-				return
-			}
-			var origin string
-			if err := tx.QueryRowContext(req.Context(), "SELECT uuid FROM node_identity WHERE singleton=1").Scan(&origin); err != nil {
-				httpx.Fail(w, 500, "Не удалось сохранить сервер")
-				return
-			}
-			body, _ := json.Marshal(map[string]any{"singleton": 1, "uuid": id, "name": p.Name, "url": p.URL})
-			if _, err := tx.ExecContext(req.Context(), `INSERT INTO replication_changes(kind,owner,record_key,version,origin,body)
-VALUES('node_identity',?,?,MAX(CAST((julianday('now')-2440587.5)*86400000 AS INTEGER),COALESCE((SELECT MAX(version)+1 FROM replication_changes),0)),?,?)
-ON CONFLICT(kind,owner,record_key) DO UPDATE SET version=excluded.version,origin=excluded.origin,body=excluded.body`, id, id, origin, string(body)); err != nil {
-				httpx.Fail(w, 500, "Не удалось записать изменение узла")
-				return
-			}
-			if err := tx.Commit(); err != nil {
-				httpx.Fail(w, 500, "Не удалось сохранить сервер")
 				return
 			}
 		}

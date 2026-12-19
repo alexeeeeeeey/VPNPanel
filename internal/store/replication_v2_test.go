@@ -46,6 +46,37 @@ func openReplica(t *testing.T, path string) *Store {
 	return s
 }
 
+func TestReplicationV2RelaysNodeNameAndURL(t *testing.T) {
+	dir := t.TempDir()
+	owner := openReplica(t, filepath.Join(dir, "owner.db"))
+	relay := openReplica(t, filepath.Join(dir, "relay.db"))
+	neighbor := openReplica(t, filepath.Join(dir, "neighbor.db"))
+	self, err := owner.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replicaExec(t, owner, "UPDATE node_identity SET name=?,url=? WHERE singleton=1", "France", "https://fr.example/panel")
+	replicaExec(t, relay, "INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", self.ID, "Old name", "https://old.example/panel", "key")
+
+	check := func(s *Store, wantName, wantURL string) {
+		t.Helper()
+		var name, url, key string
+		err := s.DB.QueryRow("SELECT name,url,api_key FROM panel_nodes WHERE id=?", self.ID).Scan(&name, &url, &key)
+		if err != nil || name != wantName || url != wantURL || key != "key" {
+			t.Fatalf("contact has name %q and URL %q, err=%v", name, url, err)
+		}
+	}
+	replicate(t, owner, relay)
+	replicate(t, relay, neighbor)
+	check(neighbor, "France", "https://fr.example/panel")
+
+	replicaExec(t, owner, "UPDATE node_identity SET name=?,url=? WHERE singleton=1", "Paris", "https://paris.example/panel")
+	replicate(t, owner, relay)
+	replicate(t, relay, neighbor)
+	check(relay, "Paris", "https://paris.example/panel")
+	check(neighbor, "Paris", "https://paris.example/panel")
+}
+
 func TestReplicationV2TrafficAndDeferredAssignment(t *testing.T) {
 	a := openReplica(t, filepath.Join(t.TempDir(), "a.db"))
 	b := openReplica(t, filepath.Join(t.TempDir(), "b.db"))

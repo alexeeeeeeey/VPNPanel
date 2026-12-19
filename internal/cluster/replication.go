@@ -10,6 +10,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -191,6 +192,17 @@ func exchange(ctx context.Context, s *store.Store, p Peer, remoteHave store.Vers
 		return nil, false, err
 	}
 	message := store.ReplicationRequest{Have: have}
+	if p.Key != "" && strings.HasPrefix(p.URL, "https://") {
+		self, err := s.Identity()
+		if err != nil {
+			return nil, false, err
+		}
+		key := os.Getenv("VPNPANEL_NODE_KEY")
+		contact := Peer{ID: self.ID, Name: self.Name, URL: self.URL, Key: key}
+		if address, err := contact.Validate(); err == nil && address.Scheme == "https" {
+			message.Sender = &store.ReplicationContact{Identity: self, Key: key}
+		}
+	}
 	if remoteHave != nil {
 		message.Page, err = s.ReplicationChanges(ctx, remoteHave)
 		if err != nil {

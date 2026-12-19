@@ -39,6 +39,7 @@ func main() {
 	web := flag.String("web", "", "external frontend directory (default: embedded frontend)")
 	base := flag.String("base-path", "", "panel URL prefix")
 	export := flag.String("connection-url", "", "print a connection code for this URL and exit")
+	saveConnectionURL := flag.Bool("save-connection-url", false, "save the URL used to generate the connection code")
 	nodeName := flag.String("node-name", "", "node name for the connection code")
 	xrayBinary := flag.String("xray", "", "path to Xray executable for automatic configuration deployment")
 	xrayAPI := flag.String("xray-api", "", "loopback Xray statistics API address")
@@ -84,6 +85,11 @@ func main() {
 		code, err := cluster.ConnectionCode(identity.ID, identity.Name, strings.TrimRight(*export, "/"), prefix)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if *saveConnectionURL {
+			if err := s.SetNodeURL(ctx, strings.TrimRight(*export, "/")); err != nil {
+				log.Fatal(err)
+			}
 		}
 		fmt.Println(code)
 		return

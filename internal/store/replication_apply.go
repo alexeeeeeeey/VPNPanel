@@ -322,7 +322,16 @@ UPDATE panel_nodes SET
 FROM replication_changes AS peer
 LEFT JOIN replication_changes AS identity ON identity.kind='node_identity'
  AND identity.owner=peer.record_key AND identity.record_key=peer.record_key AND identity.body IS NOT NULL
- AND (identity.version,identity.origin)>(peer.version,peer.origin)
+ AND (NULLIF(json_extract(identity.body,'$.url'),'') IS NOT NULL
+      OR (identity.version,identity.origin)>(peer.version,peer.origin))
+ AND NOT EXISTS (
+   SELECT 1 FROM replica_ops AS edit
+   WHERE edit.kind='panel_nodes' AND edit.owner='' AND edit.record_key=peer.record_key
+     AND edit.seq<=(SELECT seq FROM replica_progress WHERE origin=edit.origin)
+     AND edit.body IS NOT NULL AND json_type(edit.body,'$.id') IS NULL
+     AND (json_type(edit.body,'$.name') IS NOT NULL OR json_type(edit.body,'$.url') IS NOT NULL)
+     AND (edit.clock,edit.origin)>(identity.version,identity.origin)
+ )
 WHERE panel_nodes.id=? AND peer.kind='panel_nodes' AND peer.owner='' AND peer.record_key=panel_nodes.id
 AND peer.body IS NOT NULL`, id)
 	return err

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"vpnpanel/internal/cluster"
 
 	"vpnpanel/internal/httpx"
 	"vpnpanel/internal/store"
@@ -32,6 +33,16 @@ func exchangeReplication(w http.ResponseWriter, r *http.Request, s *store.Store)
 		}
 		httpx.Fail(w, 409, err.Error())
 		return
+	}
+	if sender := request.Sender; sender != nil {
+		peer := cluster.Peer{ID: sender.ID, Name: sender.Name, URL: sender.URL, Key: sender.Key}
+		if address, err := peer.Validate(); err == nil && address.Scheme == "https" &&
+			len(peer.ID) == 36 && peer.Name != "" && len(peer.Name) <= 120 {
+			if err := s.LearnReplicationContact(r.Context(), *sender); err != nil {
+				httpx.Fail(w, 500, err.Error())
+				return
+			}
+		}
 	}
 	have, err := s.ReplicationVector(r.Context())
 	if err != nil {

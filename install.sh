@@ -349,7 +349,7 @@ main() {
         --property="EnvironmentFile=$CONFIG_DIR/panel.env" \
         --property="WorkingDirectory=$DATA_DIR" --property=UMask=0077 \
         "$INSTALL_DIR/vpnpanel" -db "$DATA_DIR/panel.db" \
-        -base-path "$prefix" -connection-url "$connection_url") || connection_code=''
+        -base-path "$prefix" -connection-url "$connection_url" -save-connection-url) || connection_code=''
     systemctl enable --now vpnpanel.service
     systemctl is-active --quiet vpnpanel.service || fail 'Служба не запустилась. Проверьте journalctl -u vpnpanel.'
     [[ -n $connection_code ]] || fail 'Служба запущена, но не удалось создать строку подключения узла.'
