@@ -54,11 +54,38 @@ func New(deps Dependencies) *chi.Mux {
 		r.Get("/status", func(w http.ResponseWriter, req *http.Request) {
 			status := deps.Sample()
 			status["provider_quota"] = deps.Provider.Status()
-			status["xray_state"] = deps.Runtime.Status().State
+			runtime := deps.Runtime.Status()
+			status["xray_state"] = runtime.State
+			status["xray_enabled"] = runtime.Enabled
 			httpx.Write(w, 200, status)
 		})
 		mountProviderQuota(r, deps.Provider)
 		r.Get("/runtime", func(w http.ResponseWriter, req *http.Request) { httpx.Write(w, 200, deps.Runtime.Status()) })
+		r.Put("/runtime", func(w http.ResponseWriter, req *http.Request) {
+			var input struct {
+				Enabled *bool `json:"enabled"`
+			}
+			if !httpx.Read(w, req, &input) {
+				return
+			}
+			if !deps.Provider.Status().Managed {
+				httpx.Fail(w, 409, "Панель не управляет Xray на этом сервере")
+				return
+			}
+			if input.Enabled == nil {
+				httpx.Fail(w, 400, "Укажите enabled")
+				return
+			}
+			if err := deps.Runtime.SetEnabled(req.Context(), *input.Enabled); err != nil {
+				httpx.Fail(w, 500, "Не удалось сохранить состояние Xray")
+				return
+			}
+			httpx.Write(w, 200, deps.Runtime.Status())
+		})
+		r.Get("/logs", func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			httpx.Write(w, 200, map[string]any{"entries": deps.Runtime.Logs.Entries(), "usage": deps.Collector.Status()})
+		})
 		r.Get("/usage-status", func(w http.ResponseWriter, req *http.Request) { httpx.Write(w, 200, deps.Collector.Status()) })
 		mountUpdates(deps.Context, r, deps.Updater)
 		mountUsers(r, s)

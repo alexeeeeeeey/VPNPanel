@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Toast from 'primevue/toast'
-import { FileJson, Files, LayoutDashboard, LogOut, Rss, Server, Users } from 'lucide-vue-next'
+import { FileJson, Files, LayoutDashboard, Logs, LogOut, Rss, Server, Users } from 'lucide-vue-next'
 
 const logoutURL = new URL('logout', document.baseURI).pathname
 
@@ -11,6 +11,7 @@ const pages = [
   { to: "/user-configs", label: "Пользовательские конфиги", icon: Files },
   { to: '/users', label: 'Пользователи', icon: Users },
   { to: '/servers', label: 'Серверы', icon: Server },
+  { to: '/logs', label: 'Логи', icon: Logs },
 ]
 </script>
 

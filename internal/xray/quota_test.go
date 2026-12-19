@@ -31,7 +31,10 @@ func TestProviderQuotaStopsSupervisorAndReleasesAssignment(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
-	runtime := NewRuntime()
+	runtime, err := NewRuntime(s.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		defer close(done)
 		runtime.Run(ctx, s, "unused", dir, &Collector{}, meter)
@@ -48,6 +51,18 @@ func TestProviderQuotaStopsSupervisorAndReleasesAssignment(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		t.Fatalf("want %s with preserved assignment, got %+v", state, runtime.Status())
+	}
+	waitFor("quota_exceeded")
+	if err := runtime.SetEnabled(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("disabled")
+	restored, err := NewRuntime(s.DB)
+	if err != nil || restored.Status().Enabled {
+		t.Fatal("manual stop lost", err)
+	}
+	if err := runtime.SetEnabled(ctx, true); err != nil {
+		t.Fatal(err)
 	}
 	waitFor("quota_exceeded")
 	settings.Limit = 0

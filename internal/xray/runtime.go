@@ -3,6 +3,7 @@ package xray
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,19 +12,24 @@ import (
 	"time"
 
 	"vpnpanel/internal/assignment"
+	"vpnpanel/internal/logbook"
 	"vpnpanel/internal/metrics"
 	"vpnpanel/internal/store"
 )
 
 type Status struct {
+	Enabled    bool     `json:"enabled"`
 	State      string   `json:"state"`
 	Error      string   `json:"error,omitempty"`
 	TemplateID string   `json:"template_id"`
 	Missing    []string `json:"missing"`
 }
 type Runtime struct {
-	mu     sync.Mutex
-	status Status
+	mu      sync.Mutex
+	status  Status
+	db      *sql.DB
+	changed chan struct{}
+	Logs    logbook.Buffer
 }
 
 func (runtime *Runtime) Status() Status {
@@ -32,8 +38,26 @@ func (runtime *Runtime) Status() Status {
 	return runtime.status
 }
 
-func NewRuntime() *Runtime {
-	return &Runtime{status: Status{State: "not_configured", Missing: []string{}}}
+func NewRuntime(db *sql.DB) (*Runtime, error) {
+	r := &Runtime{db: db, changed: make(chan struct{}, 1), status: Status{State: "not_configured", Missing: []string{}}}
+	if err := db.QueryRow("SELECT enabled FROM xray_control WHERE id=1").Scan(&r.status.Enabled); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *Runtime) SetEnabled(ctx context.Context, enabled bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, err := r.db.ExecContext(ctx, "UPDATE xray_control SET enabled=? WHERE id=1", enabled); err != nil {
+		return err
+	}
+	r.status.Enabled = enabled
+	select {
+	case r.changed <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir string, collector *Collector, meter *metrics.ProviderMeter) {
@@ -73,6 +97,10 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 			}
 		}
 		switch {
+		case !runtime.Status().Enabled:
+			stop()
+			status.State = "disabled"
+			status.Error = ""
 		case binary != "" && meter.Blocked():
 			stop()
 			status.State = "quota_exceeded"
@@ -99,7 +127,7 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 				} else {
 					previousPath := activePath
 					stop()
-					if ctx.Err() != nil || meter.Blocked() {
+					if ctx.Err() != nil || meter.Blocked() || !runtime.Status().Enabled {
 						_ = os.Remove(path)
 						if ctx.Err() != nil {
 							return
@@ -109,6 +137,8 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 					// stop collects the last counters before terminating the child.
 					command := exec.Command(binary, "run", "-config", path)
 					configureManagedXray(command)
+					command.Stdout = runtime.Logs.Writer("Xray")
+					command.Stderr = command.Stdout
 					if err = command.Start(); err != nil {
 						status.State = "error"
 						status.Error = err.Error()
@@ -128,11 +158,16 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 			}
 		}
 		runtime.mu.Lock()
+		status.Enabled = runtime.status.Enabled
+		if runtime.status.State != status.State || runtime.status.Error != status.Error {
+			runtime.Logs.Add("Xray", status.State+" "+status.Error)
+		}
 		runtime.status = status
 		runtime.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
+		case <-runtime.changed:
 		case <-meter.Changed():
 		case <-ticker.C:
 		}

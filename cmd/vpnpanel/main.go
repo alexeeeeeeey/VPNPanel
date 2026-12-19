@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -103,7 +104,12 @@ func main() {
 	ctx, stop := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer func() { stop(); workers.Wait() }()
-	runtime := xray.NewRuntime()
+	runtime, err := xray.NewRuntime(s.DB)
+	if err != nil {
+		log.Fatalf("Xray settings: %v", err)
+	}
+	log.SetOutput(io.MultiWriter(os.Stderr, runtime.Logs.Writer("VPNPanel")))
+	log.Printf("VPNPanel %s", buildinfo.Version)
 	collector := xray.NewCollector(*xrayBinary, *xrayAPI)
 	subscriptions := subscription.Start(ctx, s)
 	executable, err := os.Executable()

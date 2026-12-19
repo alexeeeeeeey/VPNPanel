@@ -22,8 +22,12 @@ func testRoutes(ctx context.Context, s *store.Store) *chi.Mux {
 	if err != nil {
 		panic(err)
 	}
+	runtime, err := xray.NewRuntime(s.DB)
+	if err != nil {
+		panic(err)
+	}
 	return New(Dependencies{Store: s, Provider: meter, Subscriptions: subscription.Start(ctx, s),
-		Sample: metrics.NewSampler(ctx, ".", s, meter), Runtime: xray.NewRuntime(), Collector: &xray.Collector{},
+		Sample: metrics.NewSampler(ctx, ".", s, meter), Runtime: runtime, Collector: &xray.Collector{},
 		Context: ctx, Updater: update.New("0.1.0-dev", "")})
 }
 

@@ -582,6 +582,7 @@ label:not(.metrics-period) > .p-select { width: 100%; margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) {
   .config-list.sorting .template-item, .p-select { transition: none; }
 }
+.xray-control { display: flex; align-items: center; gap: 8px; }
 .config-hints { min-width: 0; overflow-wrap: anywhere; }
 .config-hints summary { font-weight: 600; cursor: pointer; font-size: 14px; }
 .config-hints p, .config-hints pre, .config-hints .secondary { margin-top: 12px; }

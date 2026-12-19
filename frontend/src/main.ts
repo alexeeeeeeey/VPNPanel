@@ -13,6 +13,7 @@ const router = createRouter({
     { path: '/', name: 'overview', component: Workspace },
     { path: '/configs', name: 'configs', component: Workspace },
     { path: '/user-configs', name: 'clients', component: Workspace },
+    { path: '/logs', name: 'logs', component: Workspace },
     { path: '/servers', name: 'servers', component: Workspace },
     { path: '/users', name: 'users', component: Workspace },
     { path: '/subscriptions', name: 'subscriptions', component: Workspace },

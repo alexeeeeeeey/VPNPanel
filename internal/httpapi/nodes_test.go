@@ -34,6 +34,8 @@ func TestNodeProxyRoutesOnlyPanelOperations(t *testing.T) {
 		status                        int
 	}{
 		{"GET", "status", "GET /api/status", 200},
+		{"GET", "logs", "GET /api/logs", 200},
+		{"PUT", "runtime", "PUT /api/runtime", 200},
 		{"GET", "provider-quota", "GET /api/provider-quota", 200},
 		{"PUT", "provider-quota", "PUT /api/provider-quota", 200},
 		{"POST", "templates", "POST /api/templates", 200},

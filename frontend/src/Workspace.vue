@@ -12,6 +12,7 @@ import ConfigEditor from './ConfigEditor.vue'
 import FormDialog from './FormDialog.vue'
 import Subscriptions from './Subscriptions.vue'
 import Servers from './Servers.vue'
+import NodeLogs from './NodeLogs.vue'
 import NodeMetrics from './NodeMetrics.vue'
 import ProviderQuota from './ProviderQuota.vue'
 import { xrayStates, type ProviderQuota as Quota, type QuotaSettings } from './providerQuota'
@@ -67,8 +68,8 @@ function timeLeft(user: User) {
 const userDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })
 const trafficSize = (bytes: number) => new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 3 }).format(bytes / 1024 ** 3) + ' ГиБ'
 const route = useRoute()
-const tab = computed(() => route.name as 'overview' | 'configs' | 'clients' | 'users' | 'subscriptions' | 'servers')
-type NodeStatus = { provider_quota?: Quota; xray_state: string; node_id: string; node_name: string; hostname: string; interfaces: { name: string; addresses: string[] }[]; disk_free: number; disk_total: number; sampled_at: number; rx: number | null; tx: number | null; cores: number; version: string; uptime: number; cpu: number | null; memory: number | null; memory_total: number }
+const tab = computed(() => route.name as 'overview' | 'logs' | 'configs' | 'clients' | 'users' | 'subscriptions' | 'servers')
+type NodeStatus = { provider_quota?: Quota; xray_state: string; xray_enabled?: boolean; node_id: string; node_name: string; hostname: string; interfaces: { name: string; addresses: string[] }[]; disk_free: number; disk_total: number; sampled_at: number; rx: number | null; tx: number | null; cores: number; version: string; uptime: number; cpu: number | null; memory: number | null; memory_total: number }
 const node = computed(() => nodeStates.value[selectedNode.value]?.status)
 const editor = ref<InstanceType<typeof ConfigEditor>>()
 const loaded = ref(false)
@@ -117,6 +118,21 @@ type MetricSample = Pick<NodeStatus, 'sampled_at' | 'cpu' | 'memory' | 'rx' | 't
 const samplesHistory = computed(() => nodeStates.value[selectedNode.value]?.history ?? [])
 let metricsTimer: ReturnType<typeof setTimeout>
 let disposed = false
+const switching = ref(false)
+async function setXray(enabled: boolean) {
+  const target = selectedNode.value
+  if (switching.value || !online.value) return
+  if (!enabled && node.value?.xray_state === 'running' && !window.confirm('Остановить Xray на ' + nodeLabel(target) + '? Активные подключения прервутся.')) return
+  switching.value = true
+  error.value = ''
+  try {
+    const result = await api<{ enabled: boolean }>('/runtime', 'PUT', { enabled }, target)
+    const current = nodeStates.value[target]?.status
+    if (current) current.xray_enabled = result.enabled
+  } catch (cause) {
+    if (selectedNode.value === target) error.value = cause instanceof Error ? cause.message : 'Не удалось переключить Xray'
+  } finally { switching.value = false }
+}
 async function saveQuota(settings: QuotaSettings) {
   const target = selectedNode.value
   const quota = await api<Quota>('/provider-quota', 'PUT', settings, target)
@@ -128,9 +144,12 @@ async function pollStatus() {
   await Promise.all(nodes.value.map(async id => {
     try {
       const before = nodeStates.value[id]?.status?.provider_quota
+      const enabled = nodeStates.value[id]?.status?.xray_enabled
       const { history, ...status } = await api<NodeStatus & { history: MetricSample[] }>('/status', 'GET', undefined, id)
       const current = nodeStates.value[id]?.status?.provider_quota
       if (current && current !== before) status.provider_quota = current
+      const currentEnabled = nodeStates.value[id]?.status?.xray_enabled
+      if (currentEnabled !== enabled) status.xray_enabled = currentEnabled
       const previousVersion = nodeStates.value[id]?.status?.version
       nodeStates.value[id] = { online: true, status, history: history ?? [] }
       if (id === 'local' && previousVersion && previousVersion !== status.version) {
@@ -268,8 +287,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
 
       <div class="content">
         <header class="page-header">
-          <h1>{{ { overview: 'Обзор', configs: 'Конфиг Xray', clients: 'Пользовательские конфиги', users: 'Пользователи', subscriptions: 'Подписки', servers: 'Серверы' }[tab] }}</h1>
-          <Select v-if="tab === 'configs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
+          <h1>{{ { overview: 'Обзор', logs: 'Логи', configs: 'Конфиг Xray', clients: 'Пользовательские конфиги', users: 'Пользователи', subscriptions: 'Подписки', servers: 'Серверы' }[tab] }}</h1>
+          <Select v-if="tab === 'configs' || tab === 'logs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
             option-label="label" option-value="value" aria-label="Сервер Xray" :disabled="busy" checkmark
             :filter="nodes.length > 8" filter-placeholder="Поиск сервера" @update:model-value="selectNode" />
           <div v-if="tab === 'overview'" class="update-actions">
@@ -303,6 +322,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         </section>
         <Notice :text="inventoryError" error />
         <Notice :text="error" error /><Notice :text="notice" />
+        <NodeLogs v-if="tab === 'logs' && loaded" :key="selectedNode" :node="selectedNode" />
         <Subscriptions v-if="tab === 'subscriptions'" :users="users.filter(u => !isExpired(u))" />
         <template v-if="tab === 'servers'">
 
@@ -316,7 +336,15 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             </div>
             <dl>
               <div><dt>VPNPanel</dt><dd>{{ node?.version || '-' }}</dd></div>
-              <div><dt>Xray</dt><dd>{{ node && online ? xrayStates[node.xray_state] || 'Нет данных' : '-' }}</dd></div>
+              <div>
+                <dt>Xray</dt>
+                <dd class="xray-control">
+                  <ToggleSwitch v-if="node?.provider_quota?.managed && node.xray_enabled !== undefined"
+                    :model-value="node.xray_enabled" :disabled="!online || switching" aria-label="Включить Xray"
+                    @update:model-value="setXray" />
+                  {{ node && online ? xrayStates[node.xray_state] || 'Нет данных' : '-' }}
+                </dd>
+              </div>
               <div><dt>Время работы панели</dt><dd>{{ uptime }}</dd></div>
               <div><dt>Хранилище панели</dt><dd>{{ node?.disk_total ? ((node.disk_total - node.disk_free) / 1024 ** 3).toFixed(1) + ' / ' + (node.disk_total / 1024 ** 3).toFixed(1) + ' ГиБ' : '-' }}</dd></div>
               <div><dt>Логические ЦП</dt><dd>{{ node?.cores ?? '-' }}</dd></div>
