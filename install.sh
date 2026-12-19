@@ -60,6 +60,7 @@ service_command() {
 
 configure_service() {
     local unit=$1 listen=$2 prefix=$3 xray=$4 xray_api=$5 command temporary
+    local dropin="${unit}.d/bind-low-ports.conf"
     command=$(service_command "$unit")
     command=$(printf '%s\n' "$command" | sed -E \
         -e 's/(^|[[:space:]])-listen(=|[[:space:]]+)("[^"]*"|[^[:space:]]+)//g' \
@@ -78,6 +79,16 @@ configure_service() {
     ' "$unit" > "$temporary"
     chmod 644 "$temporary"
     mv -f "$temporary" "$unit"
+
+    if [[ -n $xray ]]; then
+        install -d -m 755 "${unit}.d"
+        temporary=$(mktemp "${dropin}.XXXXXX")
+        printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n' > "$temporary"
+        chmod 644 "$temporary"
+        mv -f "$temporary" "$dropin"
+    else
+        rm -f "$dropin"
+    fi
 }
 
 architecture() {
