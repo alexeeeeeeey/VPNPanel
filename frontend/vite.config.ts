@@ -9,7 +9,8 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (/node_modules\/(primevue|@primevue|@primeuix)\//.test(id)) return 'primevue'
+          if (id.includes('/node_modules/@primeuix/')) return 'prime-theme'
+          if (/\/node_modules\/primevue\/(select|inputnumber|dialog|confirmdialog|button|toggleswitch|toast)\//.test(id)) return 'prime-controls'
         },
       },
     },
