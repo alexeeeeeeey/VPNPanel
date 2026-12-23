@@ -35,7 +35,11 @@ watch(() => props.servers, (servers, previous) => {
     }
   }
 })
-const visible = computed(() => props.servers.filter(server => (server.name + ' ' + server.url).toLowerCase().includes(query.value.trim().toLowerCase())))
+const search = computed(() => query.value.trim().toLowerCase())
+function matches(server: Server) {
+  return (server.name + ' ' + server.url).toLowerCase().includes(search.value)
+}
+const visible = computed(() => props.servers.filter(matches))
 const own = computed<Server>(() => ({ ...props.self, id: 'local', managed: true }))
 watch(() => props.self, (current, previous) => {
   if (current.name !== previous.name || current.url !== previous.url) delete drafts.local
@@ -122,8 +126,9 @@ async function remove(server: Server) {
       </div>
     </form>
   </FormDialog>
-  <section class="panel users-panel">
-    <details v-if="!query || (self.name + ' ' + self.url).toLowerCase().includes(query.trim().toLowerCase())" name="servers" class="user-entry">
+  <section class="panel server-list" aria-label="Список серверов">
+    <p v-if="!matches(own) && !visible.length" class="card subtle" role="status">Серверы не найдены</p>
+    <details v-if="matches(own)" name="servers" class="user-entry">
       <summary class="server-summary">
         <ChevronRight :size="16" />
         <span class="user-identity"><strong>{{ self.name }}</strong><small>Головной узел</small></span>
@@ -132,10 +137,10 @@ async function remove(server: Server) {
       <form class="card user-fields user-edit" @submit.prevent="submit('PUT', 'local', { name: draft(own).name, url: draft(own).url })">
         <label>Имя узла<InputText v-model.trim="draft(own).name" maxlength="120" required :disabled="busy" /></label>
         <label>URL панели<InputText v-model.trim="draft(own).url" type="url" :disabled="busy" /></label>
-        <label>UUID узла<InputText :model-value="self.id" readonly /></label>
-        <div class="uuid-actions">
-          <Button v-if="dirty(own)" class="icon-button" type="button" aria-label="Отменить правки" title="Отменить правки" :disabled="busy" @click="discard(own)"><Undo2 :size="16" /></Button>
-          <Button type="submit" v-if="dirty(own)" class="primary" :disabled="busy"><Save :size="16" /> Сохранить</Button>
+        <label class="node-uuid">UUID узла<InputText :model-value="self.id" readonly /></label>
+        <div v-if="dirty(own)" class="uuid-actions">
+          <Button class="icon-button" type="button" aria-label="Отменить правки" title="Отменить правки" :disabled="busy" @click="discard(own)"><Undo2 :size="16" /></Button>
+          <Button type="submit" class="primary" :disabled="busy"><Save :size="16" /> Сохранить</Button>
         </div>
       </form>
     </details>
@@ -143,7 +148,7 @@ async function remove(server: Server) {
       <summary class="server-summary">
         <ChevronRight :size="16" />
         <span class="user-identity"><strong>{{ server.name }}</strong><small>{{ server.url }}</small></span>
-        <span class="status-pill" :class="{ running: states[server.id]?.online }" :title="server.sync_error || (server.checked ? new Date(server.checked * 1000).toLocaleString() : '')">{{ server.sync_error ? 'Ошибка синхронизации' : server.checked && Date.now() / 1000 - server.checked < 45 && states[server.id]?.online ? 'Синхронизирован' : status(server.id) }}</span>
+        <span class="status-pill" :class="{ running: !server.sync_error && states[server.id]?.online, error: server.sync_error }" :title="server.sync_error || (server.checked ? new Date(server.checked * 1000).toLocaleString() : '')">{{ server.sync_error ? 'Ошибка синхронизации' : server.checked && Date.now() / 1000 - server.checked < 45 && states[server.id]?.online ? 'Синхронизирован' : status(server.id) }}</span>
       </summary>
       <form class="card user-fields user-edit" @submit.prevent="submit('PUT', server.id, draft(server))">
         <label>Имя узла<InputText v-model.trim="draft(server).name" maxlength="120" required :disabled="busy || !server.managed" /></label>
