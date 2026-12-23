@@ -207,6 +207,17 @@ func TestRotationRequiresOldOwner(t *testing.T) {
 	}
 }
 
+func TestRecoveryDSN(t *testing.T) {
+	for path, want := range map[string]string{
+		"C:/node data/panel.db": "file:C:/node%20data/panel.db?mode=rw",
+		"/data/#1%/panel.db":    "file:/data/%231%25/panel.db?mode=rw",
+	} {
+		if got := recoveryDSN(path); got != want {
+			t.Errorf("recoveryDSN(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestConsoleRecoveryRoundTrip(t *testing.T) {
 	t.Chdir(t.TempDir())
 	run := func(args ...string) {

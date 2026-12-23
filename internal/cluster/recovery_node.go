@@ -15,6 +15,12 @@ import (
 	"vpnpanel/internal/store"
 )
 
+func recoveryDSN(path string) string {
+	// Keep the drive letter in the path (file:C:/...), not the URI authority.
+	u := url.URL{Scheme: "file", OmitHost: true, Path: filepath.ToSlash(path), RawQuery: "mode=rw"}
+	return u.String()
+}
+
 func nodeRecovery(command string, args []string) error {
 	flags := flag.NewFlagSet("recovery "+command, flag.ContinueOnError)
 	dbPath := flags.String("db", "/var/lib/vpnpanel/panel.db", "existing panel database")
@@ -43,8 +49,7 @@ func nodeRecovery(command string, args []string) error {
 		return err
 	}
 	// Never initialize a fresh panel when the operator mistypes the DB path.
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=rw"}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", recoveryDSN(path))
 	if err != nil {
 		return err
 	}
