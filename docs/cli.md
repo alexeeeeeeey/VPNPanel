@@ -14,12 +14,12 @@ X-Panel-CLI: 1
 Ключ совпадает с ключом прокси backend. Файл читается удалённым `curl` через SSH и доступен только доверенному пользователю (`0600`). Клиентский закрытый ключ браузера для CLI не нужен.
 
 ```sh
-vpnpanelctl -host nl-1 -base-path /panel state
-vpnpanelctl -host nl-1 -base-path /panel user-add 'Петя'
-vpnpanelctl -host nl-1 -base-path /panel user-disable USER_ID
-vpnpanelctl -host nl-1 -base-path /panel user-enable USER_ID
-vpnpanelctl -host nl-1 -base-path /panel template-save server 'Основной' ./server.json
-vpnpanelctl -host nl-1 -base-path /panel render client ./client.json USER_ID
+vpnpanelctl -host nl-1 state
+vpnpanelctl -host nl-1 user-add 'Петя'
+vpnpanelctl -host nl-1 user-disable USER_ID
+vpnpanelctl -host nl-1 user-enable USER_ID
+vpnpanelctl -host nl-1 template-save server 'Основной' ./server.json
+vpnpanelctl -host nl-1 render client ./client.json USER_ID
 ```
 
 `USER_ID` — внутренний `id` пользователя из `state`, не UUID подключения и не Sub ID. Вместо файла шаблона можно передать `-` и читать stdin. Ответы — JSON, ошибка даёт ненулевой код выхода. `-port` задаёт порт backend на удалённом узле; SSH-порт берётся из OpenSSH-конфига.
@@ -31,7 +31,9 @@ vpnpanelctl -host nl-1 -base-path /panel render client ./client.json USER_ID
 2. Вызывает системный OpenSSH с `-T` и `BatchMode=yes`. На сервере `curl` обращается к `127.0.0.1:<port><base-path>/api/…` и читает заголовки из указанного файла.
 3. Для запросов с телом JSON передаётся по stdin. Удалённый `curl` добавляет `X-Panel-Request: 1`, выводит ответ в stdout, а сообщения об ошибках попадают в stderr.
 
-Порт по умолчанию — `8090`, базовый путь по умолчанию пуст. Укажите выбранный при установке префикс. По умолчанию CLI читает `/etc/vpnpanel/access/cli.headers`. Для другого пути используйте `-auth-file`. Убедитесь, что SSH-пользователь может прочитать файл. CLI обращается к IPv4 loopback, поэтому backend для этого способа доступа должен слушать на `127.0.0.1`.
+По умолчанию CLI обращается к `127.0.0.1:8090/panel` на удалённом сервере. Для другого адреса укажите параметры backend из `panel.env`. Например, для IPv6 и корня сайта используйте `vpnpanelctl -host nl-1 -addr ::1 -port 8091 -base-path / state`.
+
+Установщик создаёт `/etc/vpnpanel/access/cli.headers` с правами `0600` для root. Для другого SSH-пользователя укажите через `-auth-file` защищённый файл заголовков, доступный этому пользователю. Владение файлом даёт административный доступ.
 
 `state` читает пользователей и библиотеку. `user-add` создаёт активного пользователя без срока и квоты. `user-enable` и `user-disable` меняют состояние по внутреннему ID. Дополнительный аргумент `ID` у `template-save` позволяет обновить существующий шаблон. Для `render client` укажите пользователя, для `render server` берётся локальный список пользователей на целевом узле.
 
