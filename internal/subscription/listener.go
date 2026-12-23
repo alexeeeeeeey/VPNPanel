@@ -2,7 +2,6 @@ package subscription
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,19 +102,4 @@ func (sub *Service) Close() {
 		_ = sub.server.Close()
 		sub.server = nil
 	}
-}
-
-// Reload applies the settings already committed by an owner-authorized restore.
-func (sub *Service) Reload(ctx context.Context) error {
-	next := Defaults()
-	var raw []byte
-	err := sub.store.DB.QueryRowContext(ctx, "SELECT body FROM subscription_settings WHERE id=1").Scan(&raw)
-	if err == nil {
-		if err = json.Unmarshal(raw, &next); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	return sub.Apply(ctx, next, false)
 }

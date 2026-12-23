@@ -65,7 +65,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			var checked int64
 			var issue string
 			var metrics string
-			_ = db.QueryRow("SELECT checked,error,metrics FROM node_sync WHERE id=?", id).Scan(&checked, &issue, &metrics)
+			_ = db.QueryRow("SELECT checked,error,json_remove(metrics,'$.archive') FROM node_sync WHERE id=?", id).Scan(&checked, &issue, &metrics)
 			items = append(items, map[string]any{"id": id, "name": all[id].Name, "url": all[id].URL, "managed": true, "checked": checked, "sync_error": issue, "metrics": json.RawMessage(orNull(metrics))})
 		}
 		httpx.Write(w, 200, map[string]any{"role": st.Role, "nodes": nodes, "items": items, "self": self, "error": ""})

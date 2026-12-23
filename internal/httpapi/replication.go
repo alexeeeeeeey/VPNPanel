@@ -33,7 +33,7 @@ func controlAccess(s *store.Store) func(http.Handler) http.Handler {
 				defer cancel()
 				r = r.WithContext(ctx)
 			}
-			if path == "/api/control" || write && (strings.HasPrefix(path, "/api/nodes") || strings.HasPrefix(path, "/api/recovery/")) {
+			if path == "/api/control" || write && strings.HasPrefix(path, "/api/nodes") {
 				s.Control.Lock()
 				defer s.Control.Unlock()
 			} else {
@@ -54,7 +54,7 @@ func controlAccess(s *store.Store) func(http.Handler) http.Handler {
 					}
 				}
 			} else {
-				if path == "/api/control" || !st.Writable() && path != "/api/recovery/restore" && path != "/api/recovery/pin" && (write || strings.HasPrefix(path, "/api/nodes/")) {
+				if path == "/api/control" || !st.Writable() && (write || strings.HasPrefix(path, "/api/nodes/")) {
 					httpx.Fail(w, 403, "Управление доступно только на головном узле")
 					return
 				}

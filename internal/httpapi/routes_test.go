@@ -144,3 +144,23 @@ func TestPromotionExtendsOnlyItsOwnDeadline(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryNotExposedOverHTTP(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.DB.Close() })
+	router := testRoutes(t.Context(), s)
+	for _, path := range []string{"", "/files/id", "/target", "/key", "/pin", "/restore"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			req := httptest.NewRequest(method, "/api/recovery"+path, nil)
+			req.Header.Set("X-Panel-Request", "1")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != http.StatusNotFound {
+				t.Errorf("%s %s: %d", method, req.URL.Path, w.Code)
+			}
+		}
+	}
+}

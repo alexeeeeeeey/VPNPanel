@@ -37,11 +37,19 @@ func readJSON(path string, value any) error {
 	return dec.Decode(value)
 }
 
-// RecoveryCLI runs on the owner's machine. It never opens the panel DB or
-// sends requests. Only encrypted packages and public authorizations leave it.
+// Only node commands open SQLite. Owner commands work with offline files.
 func RecoveryCLI(args []string) error {
-	if len(args) == 0 {
-		return errors.New("recovery keygen | inspect | prepare | pin")
+	const usage = "vpnpanel recovery\n  owner: keygen | inspect | prepare | pin\n  node:  configure | list | export | target | apply-pin | restore"
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println(usage)
+		return nil
+	}
+	switch args[0] {
+	case "configure", "list", "export", "target", "apply-pin", "restore":
+		return nodeRecovery(args[0], args[1:])
+	case "keygen", "inspect", "prepare", "pin":
+	default:
+		return fmt.Errorf("unknown recovery command %q\n%s", args[0], usage)
 	}
 	flags := flag.NewFlagSet("recovery "+args[0], flag.ContinueOnError)
 	secret := flags.String("key", "owner.key", "private owner file")
@@ -91,7 +99,7 @@ func RecoveryCLI(args []string) error {
 		if err = writeNew(*public, serial(owner)); err != nil {
 			return err
 		}
-		fmt.Printf("Храните %s офлайн. В панель загрузите только %s. Отпечаток %s\n", *secret, *public, owner.Fingerprint())
+		fmt.Printf("Храните %s офлайн. На головной сервер передайте только %s. Отпечаток %s\n", *secret, *public, owner.Fingerprint())
 		return nil
 	}
 	if err := readJSON(*secret, &key); err != nil {

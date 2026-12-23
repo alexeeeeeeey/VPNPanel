@@ -46,7 +46,6 @@ func New(deps Dependencies) *chi.Mux {
 		r.Use(controlAccess(s))
 		mountNodes(r, s.DB)
 		mountControl(r, deps)
-		mountRecovery(r, deps)
 		mountAssignment(r, s)
 		mountXrayConfig(r, s, deps.Collector.Address())
 		mountActivity(r, s)

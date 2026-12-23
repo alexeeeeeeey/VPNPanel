@@ -24,7 +24,6 @@ const Subscriptions = defineAsyncComponent(() => import('./Subscriptions.vue'))
 const ExpiryField = defineAsyncComponent(() => import('./ExpiryField.vue'))
 const UserFields = defineAsyncComponent(() => import('./UserFields.vue'))
 const UserActivity = defineAsyncComponent(() => import('./UserActivity.vue'))
-const Recovery = defineAsyncComponent(() => import('./Recovery.vue'))
 const NodeLogs = defineAsyncComponent(() => import('./NodeLogs.vue'))
 
 type User = { id: string; name: string; uuid: string; limited_uuid: string; enabled: boolean; sub_id: string; expires_at: number; created_at: number; limited_bytes: number; limited_used_bytes?: number | null; total_main: number; total_limited: number; quota_limited: number; last_seen_at: number; subscription_last_seen_at: number; device_count: number; unknown_client_count: number }
@@ -307,7 +306,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         <h1>{{ selfNode.name }}</h1>
         <p role="status">{{ role === 'worker' ? 'Обычный узел. Управление доступно на головном сервере.' : 'Идёт передача управления. Изменения временно заблокированы.' }}</p>
         <NodeLogs v-if="tab === 'logs' && loaded" node="local" />
-        <Recovery v-if="tab === 'servers'" :writable="false" :node="selfNode.id" />
       </div>
       <div v-else-if="role" class="content">
         <header class="page-header">
@@ -348,11 +346,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         <Notice :text="error" error /><Notice :text="notice" />
         <NodeLogs v-if="tab === 'logs' && loaded" :key="selectedNode" :node="selectedNode" />
         <Subscriptions v-if="tab === 'subscriptions'" :users="users.filter(u => !isExpired(u))" />
-        <template v-if="tab === 'servers'">
-
-          <Servers :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
-          <Recovery writable :node="selfNode.id" />
-        </template>
+        <Servers v-if="tab === 'servers'" :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
         <template v-if="tab === 'overview'">
           <section class="panel card node-summary">
             <div class="section-header">

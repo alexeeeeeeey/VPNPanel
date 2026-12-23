@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +204,60 @@ func TestRotationRequiresOldOwner(t *testing.T) {
 	}
 	if Configure(s, b) == nil {
 		t.Fatal("accepted replayed rotation")
+	}
+}
+
+func TestConsoleRecoveryRoundTrip(t *testing.T) {
+	t.Chdir(t.TempDir())
+	run := func(args ...string) {
+		t.Helper()
+		if err := RecoveryCLI(args); err != nil {
+			t.Fatalf("%s: %v", args[0], err)
+		}
+	}
+	path := filepath.Join("node data", "panel.db")
+	if err := os.Mkdir("node data", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if RecoveryCLI([]string{"list", "-db", path}) == nil {
+		t.Fatal("missing DB accepted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("created a database during recovery")
+	}
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	run("keygen")
+	run("configure", "-db", path)
+	s, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	if err = createArchive(t.Context(), s, state(t, s), time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	run("list", "-db", path)
+	run("export", "-db", path)
+	run("inspect", "-dump", "panel.vpn")
+	run("pin", "-dump", "panel.vpn")
+	run("apply-pin", "-db", path)
+	list, err := Archives(s.DB)
+	if err != nil || len(list) != 1 || !list[0].Pinned {
+		t.Fatalf("pin failed: %v %v", list, err)
+	}
+	run("target", "-db", path)
+	run("prepare", "-dump", "panel.vpn")
+	if err = s.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	run("restore", "-db", path)
+	if RecoveryCLI([]string{"restore", "-db", path}) == nil {
+		t.Fatal("restore package reused")
 	}
 }
