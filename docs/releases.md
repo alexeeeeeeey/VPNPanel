@@ -5,7 +5,7 @@
 ## Проверки
 
 1. `npm --prefix frontend ci` ставит зависимости из lock-файла.
-2. `npm --prefix frontend run build` проверяет типы Vue и собирает frontend в `frontend/dist`.
+2. `node --test frontend/tests/*.test.mjs` запускает тесты интерфейса. `npm --prefix frontend run build` проверяет типы Vue и собирает frontend в `frontend/dist`.
 3. `go test ./...`, `go vet ./...` и `go build ./...` проверяют пакеты и сборку со встроенным интерфейсом.
 4. На Linux дополнительно выполняются `bash -n install.sh` и `go test -race ./...`.
 
