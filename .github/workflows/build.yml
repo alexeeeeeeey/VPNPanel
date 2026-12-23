@@ -37,6 +37,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bash -n install.sh
+          shellcheck install.sh
       - name: Race tests
         if: runner.os == 'Linux'
         run: go test -race ./...

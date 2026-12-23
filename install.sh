@@ -1,197 +1,167 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-REPOSITORY=alexeeeeeeey/VPNPanel
-INSTALL_DIR=/opt/vpnpanel
-CONFIG_DIR=/etc/vpnpanel
-DATA_DIR=/var/lib/vpnpanel
+REPO=alexeeeeeeey/VPNPanel
+BIN=/opt/vpnpanel
+CORE=/opt/vpnpanel-xray
+CONF=/etc/vpnpanel
+ENV_FILE=$CONF/panel.env
+DATA=/var/lib/vpnpanel
+UNIT=/etc/systemd/system/vpnpanel.service
+SERVICE=vpnpanel.service
+DOCS=https://github.com/$REPO/blob/main/docs
 
 fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
 
+dependencies() {
+    local tool
+    for tool in curl unzip openssl sha256sum useradd flock; do
+        command -v "$tool" >/dev/null && continue
+        if command -v apt-get >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl unzip openssl coreutils passwd util-linux
+        elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+            "$(command -v dnf || command -v yum)" install -y ca-certificates curl unzip openssl coreutils shadow-utils util-linux
+        else
+            fail "Не найдена команда $tool. Установите зависимости из docs/deployment.md."
+        fi
+        return
+    done
+}
+
+fetch() {
+    curl -q -fsSL --retry 3 --connect-timeout 15 --max-time 180 --proto '=https' --proto-redir '=https' "$@"
+}
+
+latest() {
+    local url version
+    url=$(fetch -I -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest") || return 1
+    version=${url##*/}
+    [[ $url == "https://github.com/$1/releases/tag/$version" && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Некорректный релиз $1."
+    printf '%s' "$version"
+}
+
+download_panel() {
+    local base cmd name digest
+    version=$(latest "$REPO")
+    base="https://github.com/$REPO/releases/download/$version"
+    printf 'VPNPanel %s (%s)\n' "$version" "$arch"
+    fetch "$base/SHA256SUMS" -o "$work/sums"
+    for cmd in vpnpanel vpnpanelctl; do
+        name=$cmd-linux-$arch
+        fetch "$base/$name" -o "$work/$cmd"
+        digest=$(awk -v name="$name" '$2 == name {print $1}' "$work/sums")
+        verify "$digest" "$cmd"
+        chmod 755 "$work/$cmd"
+        [[ $("$work/$cmd" -version) == "$version" ]] || fail "Неверная версия $cmd."
+    done
+    "$work/vpnpanel" -help 2>&1 | grep -F -- "-check-install" >/dev/null || fail "Релиз $version ещё не поддерживает этот установщик."
+}
+
+verify() {
+    [[ $1 =~ ^[[:xdigit:]]{64}$ ]] || fail "Нет однозначной SHA-256 для $2."
+    (cd "$work" && printf '%s  %s\n' "$1" "$2" | sha256sum -c --status) || fail "Не совпадает SHA-256 для $2."
+}
+
+download_core() {
+    local release archive base digest
+    release=$(latest XTLS/Xray-core)
+    archive=Xray-linux-64.zip
+    if [[ $arch == arm64 ]]; then archive=Xray-linux-arm64-v8a.zip; fi
+    base="https://github.com/XTLS/Xray-core/releases/download/$release/$archive"
+    printf 'Xray %s и базы Geo\n' "$release"
+    fetch "$base" -o "$work/core.zip"
+    fetch "$base.dgst" -o "$work/core.dgst"
+    digest=$(awk '$1 == "SHA2-256=" || $1 == "SHA256=" {print $2}' "$work/core.dgst")
+    verify "$digest" core.zip
+    mkdir -m 755 "$work/core"
+    unzip -qj "$work/core.zip" xray geoip.dat geosite.dat -d "$work/core"
+    chmod 755 "$work/core/xray"
+    chmod 644 "$work/core/"*.dat
+    [[ -s $work/core/geoip.dat && -s $work/core/geosite.dat ]] || fail 'В архиве отсутствуют базы Geo.'
+    [[ $("$work/core/xray" version) == "Xray ${release#v} "* ]] || fail "Неверная версия Xray."
+}
+
 ask() {
-    local label=$1 fallback=$2 answer
-    printf '%s [%s]: ' "$label" "$fallback" >&2
-    IFS= read -r answer < /dev/tty || fail 'Не удалось прочитать ответ из терминала.'
-    printf '%s' "${answer:-$fallback}"
+    local answer
+    printf '%s [%s]: ' "$1" "$2" >&2
+    IFS= read -r answer </dev/tty || fail 'Для установки требуется терминал.'
+    printf '%s' "${answer:-$2}"
+}
+
+# Only read literal KEY=value entries. Never execute panel.env as shell code.
+setting() {
+    if [[ ! -f $ENV_FILE ]]; then printf '%s' "$2"; return; fi
+    awk -v key="$1=" -v fallback="$2" '
+        index($0,key)==1 { value=substr($0,length(key)+1); count++ }
+        END { if (count>1) exit 1; print count ? value : fallback }
+    ' "$ENV_FILE" || fail "Параметр $1 задан несколько раз."
+}
+
+read_settings() {
+    listen=$(setting VPNPANEL_LISTEN 127.0.0.1:8090)
+    prefix=$(setting VPNPANEL_BASE_PATH /panel)
+    database=$(setting VPNPANEL_DB "$DATA/panel.db")
+    xray=$(setting VPNPANEL_XRAY "$CORE/xray")
+    api=$(setting VPNPANEL_XRAY_API 127.0.0.1:10085)
+    origin=""
+    if [[ -f $CONF/public-origin ]]; then origin=$(cat "$CONF/public-origin"); fi
+    origin=$(setting VPNPANEL_PUBLIC_ORIGIN "$origin")
+    [[ $database =~ ^/[a-zA-Z0-9_./-]+$ ]] || fail 'Нужен абсолютный путь VPNPANEL_DB.'
+    [[ $xray == "$CORE/xray" || -z $xray ]] || fail "VPNPANEL_XRAY должен быть пустым или $CORE/xray."
+    if [[ -z $xray ]]; then api=''; fi
 }
 
 valid_port() {
     [[ $1 =~ ^[0-9]{1,5}$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535))
 }
 
-valid_path() {
-    [[ -z $1 || $1 =~ ^(/[a-zA-Z0-9_-]+)+$ ]]
+validate_backend() {
+    local octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+    local loopback="^(127[.]${octet}[.]${octet}[.]$octet|\[::1\]):[0-9]+$"
+    if [[ ! $listen =~ $loopback ]] || ! valid_port "${listen##*:}"; then
+        fail 'Нужен адрес 127.x.x.x или [::1] с портом от 1 до 65535.'
+    fi
+    [[ -z $prefix || $prefix =~ ^(/[a-zA-Z0-9_-]+)+$ ]] || fail 'Некорректный путь панели.'
 }
 
-valid_host() {
-    [[ $1 =~ ^([a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?|\[[a-fA-F0-9:]+\])$ ]]
+prompt_settings() {
+    local host='' port=8090
+    if [[ $origin =~ ^https://([^/]+):([0-9]+)$ ]]; then
+        host=${BASH_REMATCH[1]}
+        port=${BASH_REMATCH[2]}
+    fi
+    listen=$(ask 'Backend на loopback' "$listen")
+    host=$(ask 'Внешний домен или IP, IPv6 в скобках [ ]' "$host")
+    port=$(ask 'Внешний порт HTTPS' "$port")
+    prefix=$(ask 'Путь панели (/ для корня)' "${prefix:-/}")
+    [[ $prefix != / ]] || prefix=''
+    [[ $host =~ ^([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])$ ]] || fail 'Укажите хост без схемы, порта и пути.'
+    valid_port "$port" || fail 'Неверный HTTPS-порт.'
+    origin="https://$host:$((10#$port))"
 }
 
-valid_listen() {
-    local address=$1 octet
-    if [[ $address =~ ^127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3}):([0-9]{1,5})$ ]]; then
-        for octet in "${BASH_REMATCH[@]:1:3}"; do
-            [[ $octet == 0 || $octet != 0* ]] || return 1
-        done
-        ((10#${BASH_REMATCH[1]} <= 255 && 10#${BASH_REMATCH[2]} <= 255 && 10#${BASH_REMATCH[3]} <= 255)) || return 1
-        valid_port "${BASH_REMATCH[4]}"
-    elif [[ $address =~ ^\[::1\]:([0-9]{1,5})$ ]]; then
-        valid_port "${BASH_REMATCH[1]}"
+prepare_config() {
+    local proxy node key_file inline_key
+    if [[ -e $ENV_FILE ]]; then
+        key_file=$(setting VPNPANEL_MTLS_PROXY_KEY_FILE '')
+        inline_key=$(setting VPNPANEL_MTLS_PROXY_KEY '')
+        [[ $key_file == "$CONF/access/proxy.key" && -z $inline_key ]] ||
+            fail "Проверьте источник ключа прокси в $ENV_FILE."
+        node=$(setting VPNPANEL_NODE_KEY '')
+        proxy=$(cat "$CONF/access/proxy.key")
+        [[ $proxy =~ ^[[:xdigit:]]{64}$ && $node =~ ^[[:alnum:]_-]{32,256}$ ]] || fail 'Проверьте ключи прокси и узла.'
+        sed -E '/^$/d; /^VPNPANEL_(LISTEN|BASE_PATH|DB|XRAY|XRAY_API|PUBLIC_ORIGIN)=/d' "$ENV_FILE" > "$work/env"
     else
-        return 1
+        [[ ! -e $CONF/access/proxy.key && ! -e $CONF/access/cli.headers && ! -e $UNIT ]] || fail "Установка неполная. Восстановите $ENV_FILE."
+        node=$(openssl rand -hex 32)
+        proxy=$(openssl rand -hex 32)
+        printf 'VPNPANEL_MTLS_PROXY_KEY_FILE=%s/access/proxy.key\nVPNPANEL_NODE_KEY=%s\n' "$CONF" "$node" > "$work/env"
     fi
-}
-
-# Join an ExecStart split over several lines without evaluating shell content.
-service_command() {
-    awk '
-        /^ExecStart=/ {
-            sub(/^ExecStart=/, "")
-            command = $0
-            while (command ~ /\\$/ && getline > 0) {
-                sub(/\\$/, "", command)
-                command = command " " $0
-            }
-            print command
-            exit
-        }
-    ' "$1"
-}
-
-configure_service() {
-    local unit=$1 listen=$2 prefix=$3 xray=$4 xray_api=$5 command temporary
-    local dropin="${unit}.d/bind-low-ports.conf"
-    command=$(service_command "$unit")
-    command=$(printf '%s\n' "$command" | sed -E \
-        -e 's/(^|[[:space:]])-listen(=|[[:space:]]+)("[^"]*"|[^[:space:]]+)//g' \
-        -e 's/(^|[[:space:]])-base-path(=|[[:space:]]+)("[^"]*"|[^[:space:]]+)//g' \
-        -e 's/(^|[[:space:]])-xray(-api)?(=|[[:space:]]+)("[^"]*"|[^[:space:]]*)//g')
-    command="$command -listen $listen -base-path \"$prefix\" -xray \"$xray\" -xray-api \"$xray_api\""
-    temporary=$(mktemp "${unit}.XXXXXX")
-    VPNPANEL_EXEC_START="$command" awk '
-        /^ExecStart=/ {
-            continuing = ($0 ~ /\\$/)
-            print "ExecStart=" ENVIRON["VPNPANEL_EXEC_START"]
-            while (continuing && getline > 0) continuing = ($0 ~ /\\$/)
-            next
-        }
-        { print }
-    ' "$unit" > "$temporary"
-    chmod 644 "$temporary"
-    mv -f "$temporary" "$unit"
-
-    if [[ -n $xray ]]; then
-        install -d -m 755 "${unit}.d"
-        temporary=$(mktemp "${dropin}.XXXXXX")
-        printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n' > "$temporary"
-        chmod 644 "$temporary"
-        mv -f "$temporary" "$dropin"
-    else
-        rm -f "$dropin"
-    fi
-}
-
-architecture() {
-    case "$1" in
-        x86_64 | amd64) printf 'amd64\n' ;;
-        aarch64 | arm64) printf 'arm64\n' ;;
-        *) printf 'Неподдерживаемая архитектура: %s\n' "$1" >&2; return 1 ;;
-    esac
-}
-
-install_dependencies() {
-    if command -v curl >/dev/null && command -v openssl >/dev/null &&
-        command -v sha256sum >/dev/null && command -v useradd >/dev/null && command -v unzip >/dev/null; then
-        return
-    fi
-    if command -v apt-get >/dev/null; then
-        apt-get update
-        DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl openssl coreutils passwd unzip
-    elif command -v dnf >/dev/null; then
-        dnf install -y ca-certificates curl openssl coreutils shadow-utils unzip
-    elif command -v yum >/dev/null; then
-        yum install -y ca-certificates curl openssl coreutils shadow-utils unzip
-    else
-        fail 'Установите ca-certificates, curl, openssl, sha256sum, useradd и unzip, затем повторите запуск.'
-    fi
-}
-
-download() {
-    curl --fail --silent --show-error --location --retry 3 \
-        --connect-timeout 15 --max-time 180 --proto '=https' --proto-redir '=https' \
-        "$1" -o "$2"
-}
-
-prepare_xray() {
-    local arch=$1 temporary=$2 destination=$3 release_url version archive digest directory file
-    if [[ -x "$destination" ]]; then
-        "$destination" version > /dev/null || fail "Не удалось запустить существующий Xray: $destination"
-        printf 'Используется установленный Xray: %s\n' "$destination"
-        return
-    fi
-    printf 'Установка Xray из XTLS/Xray-core…\n'
-    release_url=$(curl --fail --silent --show-error --head --location \
-        --connect-timeout 15 --max-time 60 --proto '=https' --proto-redir '=https' \
-        --output /dev/null --write-out '%{url_effective}' https://github.com/XTLS/Xray-core/releases/latest) || \
-        fail 'Не удалось найти релиз Xray.'
-    [[ $release_url == https://github.com/XTLS/Xray-core/releases/tag/* ]] || fail 'Некорректный адрес релиза Xray.'
-    version=${release_url##*/}
-    [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Некорректный тег релиза Xray.'
-    case "$arch" in
-        amd64) archive=Xray-linux-64.zip ;;
-        arm64) archive=Xray-linux-arm64-v8a.zip ;;
-        *) fail 'Неподдерживаемая архитектура Xray.' ;;
-    esac
-    download "https://github.com/XTLS/Xray-core/releases/download/$version/$archive" "$temporary/$archive"
-    download "https://github.com/XTLS/Xray-core/releases/download/$version/$archive.dgst" "$temporary/$archive.dgst"
-    digest=$(awk '$1 == "SHA2-256=" || $1 == "SHA256=" { print $2 }' "$temporary/$archive.dgst")
-    [[ $digest =~ ^[a-fA-F0-9]{64}$ ]] || fail 'В релизе Xray нет корректной SHA-256.'
-    (cd "$temporary" && printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --status) || fail 'Не совпадает SHA-256 Xray.'
-    mkdir "$temporary/xray"
-    unzip -q -j "$temporary/$archive" xray -d "$temporary/xray"
-    chmod 755 "$temporary/xray/xray"
-    "$temporary/xray/xray" version > /dev/null || fail 'Скачанный Xray не запускается.'
-    directory=$(dirname -- "$destination")
-    install -d -m 755 "$directory"
-    install -m 755 "$temporary/xray/xray" "$directory/.xray-new"
-    mv -f "$directory/.xray-new" "$destination"
-    for file in geoip.dat geosite.dat; do
-        if unzip -Z1 "$temporary/$archive" | grep -Fx "$file" > /dev/null; then
-            unzip -q -j "$temporary/$archive" "$file" -d "$temporary/xray"
-            if [[ ! -e "$directory/$file" ]]; then
-                install -m 644 "$temporary/xray/$file" "$directory/$file"
-            fi
-        fi
-    done
-    printf 'Xray %s установлен: %s\n' "$version" "$destination"
-}
-
-verify_checksum() {
-    local directory=$1 name=$2 entry
-    entry=$(awk -v name="$name" '$2 == name { print }' "$directory/SHA256SUMS")
-    [[ $(printf '%s\n' "$entry" | wc -l) -eq 1 && -n "$entry" ]] || {
-        printf 'В SHA256SUMS нет единственной записи для %s\n' "$name" >&2
-        return 1
-    }
-    (cd "$directory" && printf '%s\n' "$entry" | sha256sum --check --status)
-}
-
-# Existing secrets are retained on every subsequent installation.
-prepare_access() {
-    local directory=$1
-    install -d -m 700 "$directory/access"
-    if [[ ! -e "$directory/access/proxy.key" ]]; then
-        openssl rand -hex 32 > "$directory/access/proxy.key"
-    fi
-    if [[ ! -e "$directory/panel.env" ]]; then
-        printf 'VPNPANEL_MTLS_PROXY_KEY_FILE=%s/access/proxy.key\nVPNPANEL_NODE_KEY=%s\n' \
-            "$directory" "$(openssl rand -hex 32)" > "$directory/panel.env"
-    fi
-    if [[ ! -e "$directory/access/cli.headers" ]]; then
-        printf 'X-Panel-Proxy-Key: %s\nX-Panel-CLI: 1\n' \
-            "$(tr -d '\r\n' < "$directory/access/proxy.key")" > "$directory/access/cli.headers"
-    fi
-    chmod 600 "$directory/access/proxy.key" "$directory/access/cli.headers" "$directory/panel.env"
+    printf '\nVPNPANEL_LISTEN=%s\nVPNPANEL_BASE_PATH=%s\nVPNPANEL_DB=%s\nVPNPANEL_XRAY=%s\nVPNPANEL_XRAY_API=%s\nVPNPANEL_PUBLIC_ORIGIN=%s\n' \
+        "$listen" "$prefix" "$database" "$xray" "$api" "$origin" >> "$work/env"
+    printf '%s\n' "$proxy" > "$work/proxy"
+    printf 'X-Panel-Proxy-Key: %s\nX-Panel-CLI: 1\n' "$proxy" > "$work/headers"
 }
 
 render_unit() {
@@ -207,7 +177,8 @@ User=vpnpanel
 Group=vpnpanel
 WorkingDirectory=/var/lib/vpnpanel
 EnvironmentFile=/etc/vpnpanel/panel.env
-ExecStart=/opt/vpnpanel/vpnpanel -listen 127.0.0.1:8090 -db /var/lib/vpnpanel/panel.db -base-path /panel
+ExecStart=/opt/vpnpanel/vpnpanel -listen=${VPNPANEL_LISTEN} -db=${VPNPANEL_DB} -base-path=${VPNPANEL_BASE_PATH} -xray=${VPNPANEL_XRAY} -xray-api=${VPNPANEL_XRAY_API}
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30
@@ -218,156 +189,175 @@ WantedBy=multi-user.target
 UNIT
 }
 
-main() {
-    [[ $(uname -s) == Linux ]] || fail 'Установщик поддерживает только Linux.'
-    [[ $EUID -eq 0 ]] || fail 'Запустите установщик от root или через sudo.'
-    command -v systemctl >/dev/null && command -v systemd-run >/dev/null && [[ -d /run/systemd/system ]] || fail 'Нужен сервер с работающим systemd.'
-    [[ -r /dev/tty && -w /dev/tty ]] || fail 'Для выбора порта, пути и адреса нужен терминал.'
-    local unit=/etc/systemd/system/vpnpanel.service
-    local listen=127.0.0.1:8090 prefix=/panel origin='' host='' external_port=8090 command='' connection_url connection_code
-    local xray=/usr/local/bin/xray xray_api=127.0.0.1:10085
-    if command -v xray > /dev/null; then
-        xray=$(command -v xray)
-    fi
-    if [[ -e "$unit" ]]; then
-        command=$(service_command "$unit")
-        [[ $command == "$INSTALL_DIR/vpnpanel" || $command == "$INSTALL_DIR/vpnpanel "* ]] || \
-            fail 'В существующей службе другой путь к бинарнику. Измените ExecStart на /opt/vpnpanel/vpnpanel, сохранив параметры, и повторите установку.'
-        if [[ $command =~ -listen[=[:space:]]+\"([^\"]*)\" ]]; then
-            listen=${BASH_REMATCH[1]}
-        elif [[ $command =~ -listen[=[:space:]]+([^[:space:]]+) ]]; then
-            listen=${BASH_REMATCH[1]}
-        fi
-        if [[ $command =~ -base-path[=[:space:]]+\"([^\"]*)\" ]]; then
-            prefix=${BASH_REMATCH[1]}
-        elif [[ $command =~ -base-path[=[:space:]]+([^[:space:]]+) ]]; then
-            prefix=${BASH_REMATCH[1]}
-        fi
-        if [[ $command =~ (^|[[:space:]])-xray(=|[[:space:]]+)(\"([^\"]*)\"|([^[:space:]]*)) ]]; then
-            xray=${BASH_REMATCH[4]}${BASH_REMATCH[5]}
-        fi
-        if [[ $command =~ (^|[[:space:]])-xray-api(=|[[:space:]]+)(\"([^\"]*)\"|([^[:space:]]*)) ]]; then
-            xray_api=${BASH_REMATCH[4]}${BASH_REMATCH[5]}
-        fi
-    fi
-    [[ -z $xray || $xray =~ ^/[a-zA-Z0-9_./-]+$ && $xray != */ && $xray != */.. && $xray != */. && $xray != */../* && $xray != */./* ]] || \
-        fail 'В службе указан неподдерживаемый путь Xray.'
-    [[ -z $xray_api ]] || valid_listen "$xray_api" || fail 'API Xray должен использовать loopback-адрес с портом.'
-    if [[ -f "$CONFIG_DIR/public-origin" ]]; then
-        origin=$(cat "$CONFIG_DIR/public-origin")
-        if [[ $origin =~ ^https://(\[[a-fA-F0-9:]+\]|[a-zA-Z0-9.-]+)(:([0-9]{1,5}))?$ ]]; then
-            host=${BASH_REMATCH[1]}
-            external_port=${BASH_REMATCH[3]:-443}
-        fi
-    fi
-    while true; do
-        listen=$(ask 'Адрес прослушивания backend' "$listen")
-        if valid_listen "$listen" && [[ $listen != "$xray_api" ]]; then break; fi
-        printf 'Нужен loopback-адрес с портом от 1 до 65535, например 127.0.0.1:8090 или [::1]:8090.\n' >&2
-        printf 'Адрес не должен совпадать с API Xray (%s).\n' "$xray_api" >&2
-        listen=127.0.0.1:8090
-    done
-    while true; do
-        host=$(ask 'Внешний хост (домен или IP, без https://, порта и пути)' "$host")
-        valid_host "$host" && break
-        printf 'Укажите домен или IP. Для IPv6 используйте квадратные скобки, например [2001:db8::1].\n' >&2
-        host=''
-    done
-    while true; do
-        external_port=$(ask 'Внешний HTTPS-порт' "$external_port")
-        if valid_port "$external_port"; then external_port=$((10#$external_port)); break; fi
-        printf 'Укажите порт от 1 до 65535.\n' >&2
-        external_port=8090
-    done
-    while true; do
-        prefix=$(ask 'Базовый путь панели (/ для корня)' "${prefix:-/}")
-        [[ $prefix != / ]] || prefix=''
-        valid_path "$prefix" && break
-        printf 'Допустим путь вида /panel или /my/panel: латинские буквы, цифры, дефис и подчёркивание.\n' >&2
-        prefix=/panel
-    done
-    origin="https://$host:$external_port"
-    connection_url="$origin$prefix"
-    local arch version release_url base temporary panel cli
-    arch=$(architecture "$(uname -m)") || exit 1
-    install_dependencies
-    umask 077
-    temporary=$(mktemp -d)
-    trap "$(printf 'rm -rf -- %q' "$temporary")" EXIT
+# Keep replaced files by rename until the new service answers. SQLite is never moved.
+declare -a changed=()
+committed=0
+stopping=0
+was_active=0
+replace() {
+    local source=$1 target=$2 old="$work/old-${#changed[@]}"
+    if [[ -e $target || -L $target ]]; then mv -T -- "$target" "$old"; fi
+    changed+=("$target")
+    if [[ -n $source ]]; then mv -T -- "$source" "$target"; fi
+}
 
-    printf 'Проверка последнего релиза %s…\n' "$REPOSITORY"
-    release_url=$(curl --fail --silent --show-error --head --location \
-        --connect-timeout 15 --max-time 60 --proto '=https' --proto-redir '=https' \
-        --output /dev/null --write-out '%{url_effective}' "https://github.com/$REPOSITORY/releases/latest") || \
-        fail 'Не удалось найти релиз. Репозиторий должен быть публичным и содержать опубликованный релиз.'
-    [[ $release_url == "https://github.com/$REPOSITORY/releases/tag/"* ]] || fail 'Некорректный адрес релиза.'
-    version=${release_url##*/}
-    [[ $version =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'Некорректный тег стабильного релиза.'
-    base="https://github.com/$REPOSITORY/releases/download/$version"
-    panel="vpnpanel-linux-$arch"
-    cli="vpnpanelctl-linux-$arch"
-    download "$base/SHA256SUMS" "$temporary/SHA256SUMS"
-    download "$base/$panel" "$temporary/$panel"
-    download "$base/$cli" "$temporary/$cli"
-    verify_checksum "$temporary" "$panel" || fail 'Не совпадает SHA-256 панели.'
-    verify_checksum "$temporary" "$cli" || fail 'Не совпадает SHA-256 CLI.'
-    chmod 755 "$temporary/$panel" "$temporary/$cli"
-    [[ $("$temporary/$panel" -version) == "$version" ]] || fail 'Бинарник панели не подтвердил версию.'
-    [[ $("$temporary/$cli" -version) == "$version" ]] || fail 'Бинарник CLI не подтвердил версию.'
+cleanup() {
+    local code=$? i path
+    trap - EXIT INT TERM
+    if ((stopping && !committed)); then
+        printf 'Установка прервана. Возвращаю прежнее состояние службы.\n' >&2
+        systemctl stop "$SERVICE" || true
+        for ((i=${#changed[@]}-1;i>=0;i--)); do
+            path=${changed[i]}
+            if [[ -e $path || -L $path ]]; then mv -T -- "$path" "$work/rejected-$i"; fi
+            if [[ -e $work/old-$i || -L $work/old-$i ]]; then mv -T -- "$work/old-$i" "$path"; fi
+        done
+        systemctl daemon-reload
+        if ((was_active)); then systemctl start "$SERVICE"; fi
+    fi
+    rm -rf -- "${work:?}"
+    exit "$code"
+}
+
+panel_get() {
+    curl -q -gfs --noproxy '*' --max-time 2 -H "@$CONF/access/cli.headers" "http://$listen$prefix/api/$1"
+}
+
+wait_ready() {
+    local attempt status runtime
+    for ((attempt=0; attempt<20; attempt++)); do
+        if systemctl is-active --quiet "$SERVICE" &&
+            status=$(panel_get status) &&
+            [[ $require_running == 0 || $status == *'"xray_state":"running"'* ]] &&
+            [[ $status == *'"node_id":'* && ( -z $version || $status == *"\"version\":\"$version\""* ) ]]; then
+            if ((!require_running)); then return 0; fi
+            # The supervisor checks for early process exits every four seconds.
+            sleep 5
+            if runtime=$(panel_get runtime) && [[ $runtime == *'"state":"running"'* && $runtime != *'"error":'* ]]; then
+                return 0
+            fi
+            break
+        fi
+        sleep 1
+    done
+    fail 'Панель или Xray не готовы по /api/status. Проверьте journalctl -u vpnpanel.'
+}
+
+main() {
+    [[ $EUID -eq 0 && $(uname -s) == Linux ]] || fail 'Нужны Linux и права root.'
+    [[ -d /run/systemd/system ]] || fail 'Нужен работающий systemd.'
+    command -v systemd-run >/dev/null || fail 'Нужен работающий systemd.'
+    (($# <= 1)) || fail 'Использование: install.sh [--update-xray]'
+    case "${1:-}" in
+        '') update_only=0 ;;
+        --update-xray) update_only=1 ;;
+        *) fail 'Использование: install.sh [--update-xray]' ;;
+    esac
+    case "$(uname -m)" in
+        x86_64|amd64) arch=amd64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) fail 'Поддерживаются только amd64 и arm64.' ;;
+    esac
+    dependencies
+    umask 022
+    mkdir -p /opt /usr/local/bin
+    umask 077
+    exec 9>/run/vpnpanel-install.lock
+    flock -n 9 || fail 'Установка уже выполняется.'
+    work=$(mktemp -d /opt/.vpnpanel-install.XXXXXXXX)
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    version=''
+    read_settings
+    render_unit > "$work/unit"
+    chmod 644 "$work/unit"
+    local managed=0 require_running=0 status dropin
+    if cmp -s "$work/unit" "$UNIT"; then
+        managed=1
+    elif [[ -e $UNIT ]]; then
+        sed '/^AmbientCapabilities=/d; s|^ExecStart=.*|ExecStart=/opt/vpnpanel/vpnpanel -db /var/lib/vpnpanel/panel.db -listen 127.0.0.1:8090 -base-path "/panel" -xray "/usr/local/bin/xray" -xray-api "127.0.0.1:10085"|' "$work/unit" |
+            cmp -s - "$UNIT" || fail "Нестандартная служба $UNIT. Перенесите её параметры в panel.env по docs/deployment.md."
+    fi
+    for dropin in "$UNIT.d/"*.conf; do
+        [[ -e $dropin ]] || continue
+        [[ $dropin == "$UNIT.d/bind-low-ports.conf" ]] || fail "Проверьте настройки $dropin."
+        printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n' | cmp -s - "$dropin" || fail "Изменён $dropin."
+    done
+    if [[ -n $xray && ( -e $CORE || -L $CORE ) ]]; then
+        [[ $managed == 1 && -d $CORE && ! -L $CORE ]] || fail "Каталог $CORE уже занят."
+    fi
+    if [[ $update_only == 0 && ( -e /usr/local/bin/vpnpanelctl || -L /usr/local/bin/vpnpanelctl ) ]]; then
+        [[ $(readlink /usr/local/bin/vpnpanelctl) == "$BIN/vpnpanelctl" ]] || fail 'Путь /usr/local/bin/vpnpanelctl занят.'
+    fi
+    if [[ -f $UNIT && -n $xray ]]; then
+        validate_backend
+        if systemctl is-active --quiet "$SERVICE" && status=$(panel_get status) && [[ $status == *'"xray_state":"running"'* ]]; then require_running=1; fi
+    fi
+    if ((update_only)); then
+        [[ $managed == 1 && -n $xray && -f $ENV_FILE ]] || fail 'Сначала установите панель с управляемым Xray.'
+        systemctl is-active --quiet "$SERVICE" || fail 'Для обновления Xray запустите службу панели.'
+    else
+        prompt_settings
+        validate_backend
+        prepare_config
+        download_panel
+    fi
     if [[ -n $xray ]]; then
-        prepare_xray "$arch" "$temporary" "$xray"
+        if systemctl is-active --quiet xray.service; then
+            printf 'Отдельный xray.service работает. Проверьте, что его порты не заняты конфигом панели.\n' >&2
+        fi
+        download_core
     fi
 
     if ! id vpnpanel >/dev/null 2>&1; then
-        useradd --system --user-group --home-dir "$DATA_DIR" --shell /usr/sbin/nologin vpnpanel
+        useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin vpnpanel
     fi
-    install -d -o vpnpanel -g vpnpanel -m 755 "$INSTALL_DIR"
-    install -d -o vpnpanel -g vpnpanel -m 700 "$DATA_DIR"
-    install -d -m 755 "$CONFIG_DIR"
-    prepare_access "$CONFIG_DIR"
-    if ! grep -Eq '^VPNPANEL_NODE_KEY=.+$' "$CONFIG_DIR/panel.env"; then
-        printf '\nVPNPANEL_NODE_KEY=%s\n' "$(openssl rand -hex 32)" >> "$CONFIG_DIR/panel.env"
+    install -d -o vpnpanel -g vpnpanel -m 755 "$BIN"
+    install -d -o vpnpanel -g vpnpanel -m 700 "$DATA"
+    install -d -m 755 "$CONF"
+    if systemctl is-active --quiet "$SERVICE"; then was_active=1; fi
+    stopping=1
+    if [[ -f $UNIT ]]; then systemctl stop "$SERVICE"; fi
+    if ((!update_only)); then
+        "$work/vpnpanel" -check-install -listen="$listen" -xray-api="$api" -base-path="$prefix" -connection-url="$origin$prefix"
+        install -d -o root -g vpnpanel -m 750 "$CONF/access"
+        chown root:vpnpanel "$work/proxy"
+        chmod 640 "$work/proxy"
+        chown vpnpanel:vpnpanel "$work/vpnpanel"
+        replace "$work/proxy" "$CONF/access/proxy.key"
+        replace "$work/headers" "$CONF/access/cli.headers"
+        replace "$work/env" "$ENV_FILE"
+        if [[ -f $CONF/public-origin ]]; then replace '' "$CONF/public-origin"; fi
+        replace "$work/unit" "$UNIT"
+        if [[ -f $UNIT.d/bind-low-ports.conf ]]; then replace '' "$UNIT.d/bind-low-ports.conf"; fi
+        replace "$work/vpnpanel" "$BIN/vpnpanel"
+        replace "$work/vpnpanelctl" "$BIN/vpnpanelctl"
+        ln -s "$BIN/vpnpanelctl" "$work/cli"
+        replace "$work/cli" /usr/local/bin/vpnpanelctl
     fi
-    printf '%s\n' "$origin" > "$CONFIG_DIR/public-origin"
-    chown vpnpanel:vpnpanel "$CONFIG_DIR/access" "$CONFIG_DIR/access/proxy.key"
-
-    if [[ ! -e "$unit" ]]; then
-        render_unit > "$unit"
-        chmod 644 "$unit"
-    else
-        printf 'Обновление адреса, пути и параметров Xray в %s.\n' "$unit"
-    fi
-    configure_service "$unit" "$listen" "$prefix" "$xray" "$xray_api"
-    install -o vpnpanel -g vpnpanel -m 755 "$temporary/$panel" "$INSTALL_DIR/.vpnpanel-new"
-    install -m 755 "$temporary/$cli" "$INSTALL_DIR/.vpnpanelctl-new"
+    if [[ -n $xray ]]; then replace "$work/core" "$CORE"; fi
     systemctl daemon-reload
-    systemctl stop vpnpanel.service
-    mv -f "$INSTALL_DIR/.vpnpanel-new" "$INSTALL_DIR/vpnpanel"
-    mv -f "$INSTALL_DIR/.vpnpanelctl-new" "$INSTALL_DIR/vpnpanelctl"
-    ln -sfn "$INSTALL_DIR/vpnpanelctl" /usr/local/bin/vpnpanelctl
-    connection_code=$(systemd-run --quiet --wait --pipe --collect --uid=vpnpanel \
-        --property="EnvironmentFile=$CONFIG_DIR/panel.env" \
-        --property="WorkingDirectory=$DATA_DIR" --property=UMask=0077 \
-        "$INSTALL_DIR/vpnpanel" -db "$DATA_DIR/panel.db" \
-        -base-path "$prefix" -connection-url "$connection_url" -save-connection-url) || connection_code=''
-    systemctl enable --now vpnpanel.service
-    systemctl is-active --quiet vpnpanel.service || fail 'Служба не запустилась. Проверьте journalctl -u vpnpanel.'
-    [[ -n $connection_code ]] || fail 'Служба запущена, но не удалось создать строку подключения узла.'
-
-    printf '\nVPNPanel %s установлен.\n' "$version"
-    printf 'Бинарник: %s/vpnpanel\nБаза: %s/panel.db\n' "$INSTALL_DIR" "$DATA_DIR"
-    printf 'Ключи: %s/panel.env и %s/access/proxy.key\n' "$CONFIG_DIR" "$CONFIG_DIR"
-    printf 'CLI-заголовки: %s/access/cli.headers\n' "$CONFIG_DIR"
-    printf 'Состояние: systemctl status vpnpanel\nЛоги: journalctl -u vpnpanel -f\n'
-    printf '\nBackend: %s, путь: %s\n' "$listen" "${prefix:-/}"
-    printf 'Внешний URL панели: %s/\n' "$connection_url"
-    printf '\nСтрока для добавления этого узла в разделе «Серверы» другой панели:\n%s\n' "$connection_code"
-    printf 'Строка содержит API-ключ; храните её как секрет.\n\n'
-    printf 'Для браузера настройте nginx и клиентский сертификат по разделу «Доступ к панели» в README.\n'
-    printf 'Xray: %s\nAPI статистики: %s\n' "$xray" "$xray_api"
-    printf 'В серверном шаблоне включите StatsService и пользовательскую статистику; пример есть в README.\n'
+    systemctl start "$SERVICE"
+    wait_ready
+    if ((update_only)); then
+        committed=1
+        printf 'Xray и Geo обновлены. Панель отвечает.\n'
+        return
+    fi
+    local code
+    code=$(systemd-run --quiet --wait --pipe --collect --uid=vpnpanel \
+        --property="EnvironmentFile=$ENV_FILE" --property="WorkingDirectory=$DATA" --property=UMask=0077 \
+        "$BIN/vpnpanel" -db="$database" -base-path="$prefix" -connection-url="$origin$prefix" -save-connection-url)
+    [[ -n $code ]] || fail 'Не удалось создать строку подключения.'
+    systemctl enable --quiet "$SERVICE"
+    committed=1
+    printf '\nVPNPanel %s работает на %s%s\nВнешний URL: %s%s/\n' "$version" "$listen" "$prefix" "$origin" "$prefix"
+    printf 'Настройки: %s\nБаза: %s\n' "$ENV_FILE" "$database"
+    printf 'Подключение узла (содержит секрет):\n%s\n' "$code"
+    printf 'nginx и mTLS: %s/access.md\n' "$DOCS"
+    if [[ -n $xray ]]; then printf 'Xray и статистика: %s/templates.md\n' "$DOCS"; fi
+    printf 'Аварийное восстановление: на личном компьютере выполните vpnpanel recovery keygen. Инструкция: %s/recovery.md\n' "$DOCS"
 }
 
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    main "$@"
-fi
+main "$@"

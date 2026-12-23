@@ -40,7 +40,8 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	listen := flag.String("listen", "127.0.0.1:8090", "HTTP listen address (loopback only in this development version)")
+	listen := flag.String("listen", "127.0.0.1:8090", "HTTP listen address (loopback only)")
+	check := flag.Bool("check-install", false, "validate public URL and bind local listeners without opening SQLite")
 	dbPath := flag.String("db", "data/panel.db", "SQLite database")
 	web := flag.String("web", "", "external frontend directory (default: embedded frontend)")
 	base := flag.String("base-path", "", "panel URL prefix")
@@ -55,19 +56,18 @@ func main() {
 		fmt.Println(buildinfo.Version)
 		return
 	}
-	if *xrayAPI != "" {
-		apiHost, _, err := net.SplitHostPort(*xrayAPI)
-		if err != nil || !net.ParseIP(apiHost).IsLoopback() {
-			log.Fatal("Xray API must use a loopback IP")
-		}
-	}
 	prefix := strings.TrimRight(*base, "/")
 	if prefix != "" && !validation.Path.MatchString(prefix) {
 		log.Fatal("invalid base path")
 	}
-	host, _, err := net.SplitHostPort(*listen)
-	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
-		log.Fatal("development version only supports a loopback listen address")
+	if err := validateListeners(*listen, *xrayAPI); err != nil {
+		log.Fatal(err)
+	}
+	if *check {
+		if err := checkInstall(*export, prefix, *listen, *xrayAPI); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	if err := os.MkdirAll(filepath.Dir(*dbPath), 0700); err != nil {
 		log.Fatal(err)
@@ -111,6 +111,10 @@ func main() {
 	}
 	if _, err := fs.Stat(webFS, "index.html"); err != nil {
 		log.Fatalf("frontend index.html: %v", err)
+	}
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
 	}
 	// Stop background workers before closing SQLite.
 	ctx, stop := context.WithCancel(ctx)
@@ -165,7 +169,7 @@ func main() {
 	}
 	log.Printf("VPNPanel: http://%s%s/", *listen, prefix)
 	serverErrors := make(chan error, 1)
-	go func() { serverErrors <- srv.ListenAndServe() }()
+	go func() { serverErrors <- srv.Serve(listener) }()
 	restart := false
 	select {
 	case <-ctx.Done():
