@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ func (sub *Service) Apply(ctx context.Context, next Settings, persist bool) erro
 		var err error
 		listener, err = net.Listen("tcp", address)
 		if err != nil {
-			return fmt.Errorf("Не удалось открыть %s: %w", address, err)
+			return fmt.Errorf("не удалось открыть %s: %w", address, err)
 		}
 	}
 	if persist {
@@ -44,7 +45,7 @@ func (sub *Service) Apply(ctx context.Context, next Settings, persist bool) erro
 			if listener != nil {
 				_ = listener.Close()
 			}
-			return errors.New("Не удалось сохранить подписку")
+			return errors.New("не удалось сохранить подписку")
 		}
 	}
 	sub.settings = next
@@ -67,7 +68,7 @@ func (sub *Service) Apply(ctx context.Context, next Settings, persist bool) erro
 
 func New(s *store.Store, settings Settings) *Service { return &Service{store: s, settings: settings} }
 func Start(ctx context.Context, s *store.Store) *Service {
-	sub := New(s, Settings{IP: "127.0.0.1", Port: 9090, Path: "/sub"})
+	sub := New(s, Defaults())
 	var raw []byte
 	if err := s.DB.QueryRowContext(ctx, "SELECT body FROM subscription_settings WHERE id=1").Scan(&raw); err == nil {
 		var saved Settings
@@ -102,4 +103,19 @@ func (sub *Service) Close() {
 		_ = sub.server.Close()
 		sub.server = nil
 	}
+}
+
+// Reload applies the settings already committed by an owner-authorized restore.
+func (sub *Service) Reload(ctx context.Context) error {
+	next := Defaults()
+	var raw []byte
+	err := sub.store.DB.QueryRowContext(ctx, "SELECT body FROM subscription_settings WHERE id=1").Scan(&raw)
+	if err == nil {
+		if err = json.Unmarshal(raw, &next); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return sub.Apply(ctx, next, false)
 }

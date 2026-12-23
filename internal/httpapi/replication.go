@@ -1,62 +1,94 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
-	"vpnpanel/internal/cluster"
 
+	"vpnpanel/internal/cluster"
 	"vpnpanel/internal/httpx"
 	"vpnpanel/internal/store"
 )
 
-func mountReplication(r chi.Router, s *store.Store) {
-	r.Post("/sync", func(w http.ResponseWriter, req *http.Request) {
-		exchangeReplication(w, req, s)
-	})
-}
-
-func exchangeReplication(w http.ResponseWriter, r *http.Request, s *store.Store) {
-	var request store.ReplicationRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, store.ReplicationWireLimit))
-	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF {
-		httpx.Fail(w, 400, "Некорректный пакет репликации")
-		return
-	}
-	if err := s.ApplyReplication(r.Context(), request.Page); err != nil {
-		if errors.Is(err, store.ErrSnapshotAhead) {
-			httpx.Fail(w, http.StatusPreconditionFailed, err.Error())
-			return
-		}
-		httpx.Fail(w, 409, err.Error())
-		return
-	}
-	if sender := request.Sender; sender != nil {
-		peer := cluster.Peer{ID: sender.ID, Name: sender.Name, URL: sender.URL, Key: sender.Key}
-		if address, err := peer.Validate(); err == nil && address.Scheme == "https" &&
-			len(peer.ID) == 36 && peer.Name != "" && len(peer.Name) <= 120 {
-			if err := s.LearnReplicationContact(r.Context(), *sender); err != nil {
-				httpx.Fail(w, 500, err.Error())
+func controlAccess(s *store.Store) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := r.URL.Path
+			remote := cluster.IsRemote(r)
+			write := r.Method != "GET" && r.Method != "HEAD"
+			// Start the budget before waiting for in-flight polls to release Control.
+			if r.Method == http.MethodPost && strings.HasPrefix(path, "/api/nodes/") && strings.HasSuffix(path, "/promote") {
+				deadline := time.Now().Add(50 * time.Second)
+				err := http.NewResponseController(w).SetWriteDeadline(deadline.Add(5 * time.Second))
+				if err != nil && !errors.Is(err, http.ErrNotSupported) {
+					httpx.Fail(w, http.StatusInternalServerError, "Не удалось задать срок ответа")
+					return
+				}
+				ctx, cancel := context.WithDeadline(r.Context(), deadline)
+				defer cancel()
+				r = r.WithContext(ctx)
+			}
+			if path == "/api/control" || write && (strings.HasPrefix(path, "/api/nodes") || strings.HasPrefix(path, "/api/recovery/")) {
+				s.Control.Lock()
+				defer s.Control.Unlock()
+			} else {
+				s.Control.RLock()
+				defer s.Control.RUnlock()
+			}
+			st, err := cluster.Load(s.DB)
+			if err != nil {
+				httpx.Fail(w, 500, "Ошибка чтения роли")
 				return
 			}
+			if remote {
+				if path != "/api/control" && path != "/api/status" {
+					self, err := s.Identity()
+					if err != nil || !st.Authorized(r, self.ID) || write && !cluster.Remember(s.DB, r) {
+						httpx.Fail(w, 403, "Нужна подпись головного узла")
+						return
+					}
+				}
+			} else {
+				if path == "/api/control" || !st.Writable() && path != "/api/recovery/restore" && path != "/api/recovery/pin" && (write || strings.HasPrefix(path, "/api/nodes/")) {
+					httpx.Fail(w, 403, "Управление доступно только на головном узле")
+					return
+				}
+				if write {
+					defer s.Notify()
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+func mountControl(r chi.Router, d Dependencies) {
+	r.Post("/control", func(w http.ResponseWriter, req *http.Request) {
+		out, err := cluster.Receive(req, d.Store, d.Subscriptions)
+		if err != nil {
+			httpx.Fail(w, 409, err.Error())
+			return
 		}
-	}
-	have, err := s.ReplicationVector(r.Context())
-	if err != nil {
-		httpx.Fail(w, 500, err.Error())
-		return
-	}
-	page, err := s.ReplicationChanges(r.Context(), request.Have)
-	if err != nil {
-		httpx.Fail(w, 500, err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	encoder := json.NewEncoder(w)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(store.ReplicationRequest{Have: have, Page: page})
+		metrics := d.Sample()
+		delete(metrics, "history")
+		metrics["runtime"] = d.Runtime.Status()
+		metrics["archive"] = out.LatestArchive
+		out.Metrics, _ = json.Marshal(metrics)
+		httpx.Write(w, 200, out)
+	})
+	r.Post("/nodes/{id}/promote", func(w http.ResponseWriter, req *http.Request) {
+		if err := cluster.Transfer(req.Context(), d.Store, chi.URLParam(req, "id")); err != nil {
+			if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
+				httpx.Fail(w, http.StatusGatewayTimeout, "Истекло время подготовки передачи управления")
+				return
+			}
+			httpx.Fail(w, 409, err.Error())
+			return
+		}
+		httpx.Write(w, 202, map[string]string{"role": "transferring"})
+	})
 }

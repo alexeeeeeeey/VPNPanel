@@ -1,118 +1,156 @@
 package cluster
 
 import (
-	"context"
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"vpnpanel/internal/store"
 )
 
-func TestReplicationSchedulesHealthyNeighborWhileAnotherIsBlocked(t *testing.T) {
-	s, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.DB.Close()
-	slowStarted := make(chan struct{}, 1)
-	releaseSlow := make(chan struct{})
-	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		select {
-		case slowStarted <- struct{}{}:
-		default:
-		}
-		<-releaseSlow
-	}))
-	defer slow.Close()
-	defer close(releaseSlow)
-	healthy := make(chan struct{}, 1)
-	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.WriteHeader(400)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(store.ReplicationRequest{Have: store.VersionVector{}})
-		select {
-		case healthy <- struct{}{}:
-		default:
-		}
-	}))
-	defer fast.Close()
-	for _, peer := range []struct{ id, url string }{{"slow", slow.URL}, {"healthy", fast.URL}} {
-		if _, err = s.DB.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,'')", peer.id, peer.id, peer.url); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	done := make(chan struct{})
-	go func() { defer close(done); Run(ctx, s) }()
-	defer func() { cancel(); <-done }()
-	select {
-	case <-slowStarted:
-	case <-ctx.Done():
-		t.Fatal("slow neighbor was never contacted")
-	}
-	select {
-	case <-healthy:
-	case <-ctx.Done():
-		t.Fatal("blocked neighbor stalled independent exchange")
-	}
-}
-
-func TestExchangeRefreshesStaleSnapshotCheckpoint(t *testing.T) {
+func newPanel(t *testing.T) *store.Store {
+	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
-	origin := store.UUID()
-	if _, err := s.DB.Exec("INSERT INTO replica_floor VALUES(?,10)", origin); err != nil {
+	t.Cleanup(func() { s.DB.Close() })
+	return s
+}
+func state(t *testing.T, s *store.Store) State {
+	t.Helper()
+	st, err := Load(s.DB)
+	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request store.ReplicationRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-			w.WriteHeader(400)
-			return
-		}
-		if snap := request.Page.Snapshot; snap != nil && snap.After > 2 {
-			w.WriteHeader(http.StatusPreconditionFailed)
-			return
-		}
-		if request.Page.Snapshot != nil || len(request.Page.Operations) > 0 {
-			t.Error("expected empty page to refresh peer progress")
-		}
-		json.NewEncoder(w).Encode(store.ReplicationRequest{Have: store.VersionVector{origin: 2}})
-	}))
-	defer server.Close()
-	p := replicationPeer{peer: Peer{ID: "test", URL: server.URL}, have: store.VersionVector{origin: 5}, delay: time.Second}
-	run := func() error {
-		have, busy, err := exchange(t.Context(), s, p.peer, p.have)
-		p.finish(exchangeResult{state: &p, have: have, busy: busy, err: err})
-		return err
+	return st
+}
+func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
+	ctx := t.Context()
+	leader, target, offline := newPanel(t), newPanel(t), newPanel(t)
+	self, _ := leader.Identity()
+	next, _ := target.Identity()
+	other, _ := offline.Identity()
+	t.Setenv("VPNPANEL_NODE_KEY", strings.Repeat("a", 32))
+	if err := leader.SetNodeURL(ctx, "https://old.example"); err != nil {
+		t.Fatal(err)
 	}
-	if err := run(); err != store.ErrSnapshotAhead || p.have != nil {
-		t.Fatalf("stale progress retained: %v, %v", p.have, err)
+	serve := func(s *store.Store) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Path = "/api/control"
+			out, err := Receive(r, s, nil)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			json.NewEncoder(w).Encode(out)
+		}))
+		t.Cleanup(server.Close)
+		return server.URL
 	}
-	if err := run(); err != nil || p.have[origin] != 2 {
-		t.Fatalf("refresh: %v, %v", p.have, err)
+	p := Peer{next.ID, "next", serve(target), strings.Repeat("b", 32)}
+	q := Peer{other.ID, "other", serve(offline), strings.Repeat("c", 32)}
+	tx, err := leader.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Lead(tx, self.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []Peer{p, q} {
+		if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", node.ID, node.Name, node.URL, node.Key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = tx.Exec("INSERT INTO users(id,name,uuid,limited_uuid,sub_id) VALUES('u','Alice','m','l','sub')"); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	old := state(t, leader)
+	if _, err = syncPeer(ctx, leader, old, q, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = target.DB.Exec("INSERT INTO templates VALUES('local','Local','server','{}');INSERT INTO node_config VALUES(1,'local')"); err != nil {
+		t.Fatal(err)
+	}
+	if err = target.AddTraffic(ctx, time.Now(), []store.TrafficDelta{{UserID: "u", LimitedUp: 15}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = Transfer(ctx, leader, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	pending := state(t, leader)
+	if pending.Writable() {
+		t.Fatal("old leader still writable")
+	}
+	in, err := handoff(ctx, leader, pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = send(ctx, pending, p, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = target.DB.Exec("UPDATE users SET name='Bob'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = complete(ctx, leader, pending); err != nil {
+		t.Fatal(err)
+	}
+	if state(t, leader).Role != "worker" || state(t, target).Role != "leader" {
+		t.Fatal("wrong roles")
+	}
+	var n int
+	if err = leader.DB.QueryRow("SELECT count(*) FROM panel_nodes").Scan(&n); err != nil || n != 0 {
+		t.Fatal("retained peer keys")
+	}
+	if err = target.DB.QueryRow("SELECT count(*) FROM templates WHERE id='local'").Scan(&n); err != nil || n != 1 {
+		t.Fatal("lost local Xray template")
+	}
+	if _, err = syncPeer(ctx, target, state(t, target), q, false); err != nil {
+		t.Fatal(err)
+	}
+	users, err := offline.Users(ctx)
+	if err != nil || len(users) != 1 || users[0].Name != "Bob" || users[0].QuotaLimited != 15 {
+		t.Fatalf("wrong snapshot: %v %v", users, err)
+	}
+	if _, err = send(ctx, old, q, packet{Chain: old.Chain}); err == nil {
+		t.Fatal("accepted obsolete leader")
 	}
 }
 
-func TestRetryAfterDoesNotDelayNextSuccessfulExchange(t *testing.T) {
-	p := replicationPeer{delay: time.Second}
-	start := time.Now()
-	p.finish(exchangeResult{err: retryError{status: http.StatusTooManyRequests, after: retryDelay("90")}})
-	if p.due.Before(start.Add(90 * time.Second)) {
-		t.Fatal("ignored Retry-After")
+func TestSignatureBindsReceiverAndBody(t *testing.T) {
+	s := newPanel(t)
+	tx, err := s.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
 	}
-	p.finish(exchangeResult{busy: true})
-	if p.due.After(time.Now().Add(2*time.Second)) || p.lastError != "" {
-		t.Fatal("successful exchange retained the backoff")
+	if err = Lead(tx, store.UUID()); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	st := state(t, s)
+	req := httptest.NewRequest("PUT", "/api/runtime", bytes.NewBufferString("{}"))
+	if err = st.Sign(req, "worker", "runtime"); err != nil {
+		t.Fatal(err)
+	}
+	pub := st.Chain[0].Public
+	if !Verify(req, "worker", pub) || Verify(req, "other", pub) {
+		t.Fatal("recipient binding")
+	}
+	if !Remember(s.DB, req) || Remember(s.DB, req) {
+		t.Fatal("replayed command")
+	}
+	req.Body = http.NoBody
+	if Verify(req, "worker", pub) {
+		t.Fatal("accepted tampered body")
 	}
 }

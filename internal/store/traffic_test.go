@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -59,74 +58,12 @@ func TestTrafficWindowsAndPublication(t *testing.T) {
 	}
 }
 
-func TestTrafficRetryAndRelay(t *testing.T) {
-	a := openReplica(t, filepath.Join(t.TempDir(), "a.db"))
-	b := openReplica(t, filepath.Join(t.TempDir(), "b.db"))
-	c := openReplica(t, filepath.Join(t.TempDir(), "c.db"))
-	ctx := t.Context()
-	now := time.Now()
-	id, err := a.Identity()
+func openReplica(t *testing.T, path string) *Store {
+	t.Helper()
+	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	publish := func(s *Store, n int64) {
-		t.Helper()
-		if err := s.AddTraffic(ctx, now, []TrafficDelta{{UserID: "one", MainUp: n}}, nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.PublishTraffic(ctx, now); err != nil {
-			t.Fatal(err)
-		}
-	}
-	publish(a, 10)
-	first, err := a.ReplicationChanges(ctx, VersionVector{})
-	if err != nil || len(first.Traffic) == 0 {
-		t.Fatalf("missing traffic page: %v", err)
-	}
-	if err = b.ApplyReplication(ctx, first); err != nil {
-		t.Fatal(err)
-	}
-	publish(a, 5)
-	publish(b, 20)
-	replicate(t, a, b)
-	if err = b.ApplyReplication(ctx, first); err != nil {
-		t.Fatal(err)
-	}
-	replicate(t, b, c)
-	replicate(t, c, a)
-	for _, s := range []*Store{a, b, c} {
-		for node, want := range map[string]int64{"": 35, id.ID: 15} {
-			series, err := s.Traffic(ctx, now, "24h", node, "one")
-			if err != nil || len(series.Points) != 24 || series.Points[23][0] != want {
-				t.Fatalf("traffic for %q: want %d, err %v", node, want, err)
-			}
-		}
-	}
-}
-
-func TestTrafficPageLimitAndCheckpoint(t *testing.T) {
-	ctx := t.Context()
-	a := openReplica(t, filepath.Join(t.TempDir(), "a.db"))
-	b := openReplica(t, filepath.Join(t.TempDir(), "b.db"))
-	now := time.Now()
-	// Each non-empty hour produces an hourly and a daily row.
-	deltas := make([]TrafficDelta, trafficPageLimit/2+1)
-	for i := range deltas {
-		deltas[i] = TrafficDelta{UserID: fmt.Sprint(i), MainDown: 1}
-	}
-	if err := a.AddTraffic(ctx, now, deltas, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.PublishTraffic(ctx, now); err != nil {
-		t.Fatal(err)
-	}
-	first, err := a.ReplicationChanges(ctx, VersionVector{})
-	if err != nil || !first.More || len(first.Traffic) != 1 || len(first.Traffic[0].Rows) != trafficPageLimit {
-		t.Fatalf("missing first page: %v", err)
-	}
-	replicate(t, a, b)
-	year, err := b.Traffic(ctx, now, "365d", "", "")
-	if err != nil || year.Points[364][1] != int64(len(deltas)) {
-		t.Fatalf("lost page: %v", err)
-	}
+	t.Cleanup(func() { s.DB.Close() })
+	return s
 }

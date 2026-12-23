@@ -44,7 +44,7 @@ func New(next http.Handler, prefix string) (http.Handler, error) {
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = path, ""
 		if endpoint, ok := strings.CutPrefix(path, "/node-api/"); ok {
-			if key == "" || !cluster.Operation(r.Method, endpoint) {
+			if key == "" || (!cluster.Operation(r.Method, endpoint) && !(endpoint == "control" && r.Method == "POST")) {
 				http.NotFound(w, r)
 				return
 			}
@@ -53,6 +53,7 @@ func New(next http.Handler, prefix string) (http.Handler, error) {
 				return
 			}
 			r.URL.Path = "/api/" + endpoint
+			r = cluster.Remote(r)
 			r.Header.Del("Authorization")
 			r.Header.Set("X-Panel-Request", "1")
 		} else if !certificates.authorize(w, r) {

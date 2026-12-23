@@ -4,11 +4,11 @@ import InputText from 'primevue/inputtext'
 import FormDialog from './FormDialog.vue'
 import { useNotify } from './notices'
 import { computed, reactive, ref, watch } from 'vue'
-import { ChevronRight, Plus, Save } from 'lucide-vue-next'
+import { ChevronRight, Crown, Plus, Save } from 'lucide-vue-next'
 
 const notify = useNotify()
 
-type Server = { id: string; name: string; url: string; managed: boolean }
+type Server = { id: string; name: string; url: string; managed: boolean; checked?: number; sync_error?: string }
 const props = defineProps<{
   servers: Server[]
   self: { id: string; name: string; url: string }
@@ -52,19 +52,21 @@ function closeAdd() {
   manual.value = false
   id.value = ''; url.value = ''; key.value = ''; code.value = ''
 }
-async function submit(method: 'POST' | 'PUT' | 'DELETE', target: string, data?: object) {
+async function submit(method: 'POST' | 'PUT' | 'DELETE', target: string, data?: object, promote = false) {
   if (busy.value) return
   busy.value = true
   try {
-    const path = 'api/nodes' + (target ? '/' + encodeURIComponent(target) : '')
+    const path = 'api/nodes' + (target ? '/' + encodeURIComponent(target) : '') + (promote ? '/promote' : '')
     const response = await fetch(new URL(path, document.baseURI), {
       method,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(promote ? 60000 : 15000),
       headers: { 'Content-Type': 'application/json', 'X-Panel-Request': '1' },
       body: data ? JSON.stringify(data) : undefined,
     })
     if (!response.ok) throw new Error((await response.json()).error)
-    if (method === 'POST') {
+    if (promote) {
+      notify('Передача управления началась')
+    } else if (method === 'POST') {
       closeAdd()
       query.value = ''
       notify('Сервер добавлен')
@@ -81,6 +83,11 @@ async function submit(method: 'POST' | 'PUT' | 'DELETE', target: string, data?: 
     notify(cause instanceof Error ? cause.message : 'Ошибка связи с панелью', true)
   } finally {
     busy.value = false
+  }
+}
+function transfer(server: Server) {
+  if (window.confirm('Передать управление серверу «' + server.name + '»? Он получит ключи всех узлов. Эта панель станет обычным узлом.')) {
+    void submit('POST', server.id, undefined, true)
   }
 }
 function remove(server: Server) {
@@ -111,7 +118,7 @@ function remove(server: Server) {
     <details v-if="!query || (self.name + ' ' + self.url).toLowerCase().includes(query.trim().toLowerCase())" name="servers" class="user-entry">
       <summary class="server-summary">
         <ChevronRight :size="16" />
-        <span class="user-identity"><strong>{{ self.name }}</strong><small>Этот узел</small></span>
+        <span class="user-identity"><strong>{{ self.name }}</strong><small>Головной узел</small></span>
         <span class="status-pill" :class="{ running: states.local?.online }">{{ status('local') }}</span>
       </summary>
       <form class="card user-fields user-edit" @submit.prevent="submit('PUT', 'local', { name: draft(own).name, url: draft(own).url })">
@@ -127,7 +134,7 @@ function remove(server: Server) {
       <summary class="server-summary">
         <ChevronRight :size="16" />
         <span class="user-identity"><strong>{{ server.name }}</strong><small>{{ server.url }}</small></span>
-        <span class="status-pill" :class="{ running: states[server.id]?.online }">{{ status(server.id) }}</span>
+        <span class="status-pill" :class="{ running: states[server.id]?.online }" :title="server.sync_error || (server.checked ? new Date(server.checked * 1000).toLocaleString() : '')">{{ server.sync_error ? 'Ошибка синхронизации' : server.checked && Date.now() / 1000 - server.checked < 45 && states[server.id]?.online ? 'Синхронизирован' : status(server.id) }}</span>
       </summary>
       <form class="card user-fields user-edit" @submit.prevent="submit('PUT', server.id, draft(server))">
         <label>Имя узла<InputText v-model.trim="draft(server).name" maxlength="120" required :disabled="busy || !server.managed" /></label>
@@ -135,6 +142,7 @@ function remove(server: Server) {
         <label>API-ключ<InputText v-model="draft(server).key" type="password" autocomplete="off" placeholder="Сохранённый ключ" :disabled="busy || !server.managed" /></label>
         <label>Новая строка подключения<InputText v-model.trim="draft(server).code" type="password" autocomplete="off" :disabled="busy || !server.managed" /></label>
         <div v-if="server.managed" class="uuid-actions">
+          <Button class="icon-button" type="button" aria-label="Сделать головным" title="Сделать головным" :disabled="busy || dirty(server)" @click="transfer(server)"><Crown :size="16" /></Button>
           <Button class="secondary user-delete" type="button" :disabled="busy" @click="remove(server)">Удалить</Button>
           <Button type="submit" v-if="dirty(server)" class="primary" :disabled="busy"><Save :size="16" /> Сохранить</Button>
         </div>

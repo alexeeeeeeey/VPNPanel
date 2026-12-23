@@ -167,7 +167,7 @@ type UserSummary struct {
 func (s *Store) ActivitySummaries(ctx context.Context) (map[string]UserSummary, error) {
 	result := map[string]UserSummary{}
 	rows, err := s.DB.QueryContext(ctx, `SELECT user_id,SUM(main_up+main_down),SUM(limited_up+limited_down),
-SUM(CASE WHEN period=? THEN limited_up+limited_down ELSE 0 END),MAX(last_seen_at) FROM xray_usage GROUP BY user_id`, BillingPeriod(time.Now()))
+SUM(CASE WHEN period=? THEN limited_up+limited_down ELSE 0 END),MAX(last_seen_at) FROM (SELECT user_id,period,main_up,main_down,limited_up,limited_down,last_seen_at FROM xray_usage UNION ALL SELECT user_id,period,0,0,total,0,0 FROM external_usage) GROUP BY user_id`, BillingPeriod(time.Now()))
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import ConfigEditor from './ConfigEditor.vue'
 import FormDialog from './FormDialog.vue'
 import Subscriptions from './Subscriptions.vue'
 import Servers from './Servers.vue'
+import Recovery from './Recovery.vue'
 import NodeLogs from './NodeLogs.vue'
 import NodeMetrics from './NodeMetrics.vue'
 import ProviderQuota from './ProviderQuota.vue'
@@ -26,6 +27,8 @@ type User = { id: string; name: string; uuid: string; limited_uuid: string; enab
 type Template = { id: string; name: string; kind: 'client' | 'server'; body: string }
 const users = ref<User[]>([]), templates = ref<Template[]>([])
 const configUsers = ref<User[]>([])
+const role = ref('')
+const readOnly = computed(() => role.value === 'worker' || role.value === 'transferring')
 const nodes = ref(['local'])
 const inventoryItems = ref<{ id: string; name: string; url: string; managed: boolean }[]>([])
 const selfNode = ref({ id: '', name: 'Этот узел', url: '' })
@@ -171,7 +174,7 @@ async function pollStatus() {
   if (!disposed && !busy.value) {
     try {
       await refreshInventory()
-      if (!busy.value) await refresh()
+      if (!busy.value && !readOnly.value) await refresh()
       if (tab.value === 'configs') {
         const target = selectedNode.value
         const runtime = await api<{error?:string}>('/runtime','GET',undefined,target)
@@ -260,7 +263,8 @@ async function deleteUser(u: User) {
 }
 async function refreshInventory() {
   try {
-    const inventory = await api<{ nodes: string[]; items: typeof inventoryItems.value; self: typeof selfNode.value; error: string }>('/nodes')
+    const inventory = await api<{ role: string; nodes: string[]; items: typeof inventoryItems.value; self: typeof selfNode.value; error: string }>('/nodes')
+    role.value = inventory.role
     nodes.value = inventory.nodes
     inventoryItems.value = inventory.items ?? []
     selfNode.value = inventory.self
@@ -285,7 +289,13 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
 
 <template>
 
-      <div class="content">
+      <div v-if="readOnly" class="content">
+        <h1>{{ selfNode.name }}</h1>
+        <p role="status">{{ role === 'worker' ? 'Обычный узел. Управление доступно на головном сервере.' : 'Идёт передача управления. Изменения временно заблокированы.' }}</p>
+        <NodeLogs v-if="tab === 'logs' && loaded" node="local" />
+        <Recovery v-if="tab === 'servers'" :writable="false" :node="selfNode.id" />
+      </div>
+      <div v-else-if="role" class="content">
         <header class="page-header">
           <h1>{{ { overview: 'Обзор', logs: 'Логи', configs: 'Конфиг Xray', clients: 'Пользовательские конфиги', users: 'Пользователи', subscriptions: 'Подписки', servers: 'Серверы' }[tab] }}</h1>
           <Select v-if="tab === 'configs' || tab === 'logs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
@@ -327,6 +337,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         <template v-if="tab === 'servers'">
 
           <Servers :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
+          <Recovery writable :node="selfNode.id" />
         </template>
         <template v-if="tab === 'overview'">
           <section class="panel card node-summary">

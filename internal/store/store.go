@@ -9,11 +9,16 @@ import (
 	_ "modernc.org/sqlite"
 	"os"
 	"sort"
+	"sync"
 
 	"vpnpanel/internal/config"
 )
 
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB      *sql.DB
+	Control sync.RWMutex
+	Wake    chan struct{}
+}
 type Identity struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -53,11 +58,23 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	var legacy bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='replication_guard')").Scan(&legacy); err != nil || legacy {
+		db.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("legacy replication database: initialize a fresh panel database")
+	}
 	_, err = db.Exec(`PRAGMA busy_timeout=5000;
 PRAGMA journal_mode=WAL;
+PRAGMA secure_delete=ON;
+CREATE TABLE IF NOT EXISTS node_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1),uuid TEXT NOT NULL UNIQUE,name TEXT NOT NULL,url TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS users (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, uuid TEXT NOT NULL UNIQUE,
- limited_uuid TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1
+ limited_uuid TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1,
+ sub_id TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL DEFAULT 0, limited_bytes INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS templates (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('client','server')), body TEXT NOT NULL
@@ -73,7 +90,7 @@ CREATE TABLE IF NOT EXISTS subscription_settings (
  id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS panel_nodes (
- id TEXT PRIMARY KEY, url TEXT NOT NULL, api_key TEXT NOT NULL
+ id TEXT PRIMARY KEY, url TEXT NOT NULL, api_key TEXT NOT NULL UNIQUE CHECK(length(api_key)>=32), name TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS node_config (
  id INTEGER PRIMARY KEY CHECK(id=1), template_id TEXT NOT NULL
@@ -86,136 +103,21 @@ CREATE TABLE IF NOT EXISTS template_order (
 		db.Close()
 		return nil, err
 	}
-	if err := migrateUsers(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := migrateNodes(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS node_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1),uuid TEXT NOT NULL,name TEXT NOT NULL)"); err != nil {
-		db.Close()
-		return nil, err
-	}
 	hostname, _ := os.Hostname()
 	if _, err := db.Exec("INSERT OR IGNORE INTO node_identity(singleton,uuid,name) VALUES(1,?,?)", UUID(), hostname); err != nil {
 		db.Close()
 		return nil, err
 	}
-	var hasURL bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('node_identity') WHERE name='url')").Scan(&hasURL); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if !hasURL {
-		if _, err := db.Exec("ALTER TABLE node_identity ADD COLUMN url TEXT NOT NULL DEFAULT ''"); err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
-	if _, err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS node_identity_uuid ON node_identity(uuid)"); err != nil {
-		db.Close()
-		return nil, err
-	}
-	result := &Store{DB: db}
+	result := &Store{DB: db, Wake: make(chan struct{}, 1)}
 	if err := result.initActivity(); err != nil {
 		db.Close()
 		return nil, err
 	}
-	if err := result.initReplication(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := result.migrateSharedTemplates(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := result.initOperationLog(); err != nil {
+	if err := result.initControl(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return result, nil
-}
-
-func migrateNodes(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('panel_nodes') WHERE name='name')").Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		if _, err := tx.Exec("ALTER TABLE panel_nodes ADD COLUMN name TEXT NOT NULL DEFAULT ''; UPDATE panel_nodes SET name=id"); err != nil {
-			return err
-		}
-		rows, err := tx.Query("SELECT id FROM panel_nodes")
-		if err != nil {
-			return err
-		}
-		var ids []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if _, err := tx.Exec("UPDATE panel_nodes SET id=? WHERE id=?", UUID(), id); err != nil {
-				return err
-			}
-		}
-	}
-	return tx.Commit()
-}
-
-func migrateUsers(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='sub_id')").Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		if _, err := tx.Exec("ALTER TABLE users ADD COLUMN sub_id TEXT NOT NULL DEFAULT ''; UPDATE users SET sub_id=id"); err != nil {
-			return err
-		}
-	}
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='expires_at')").Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		if _, err := tx.Exec("ALTER TABLE users ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return err
-		}
-	}
-	for _, column := range []string{"created_at", "limited_bytes"} {
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name=?)", column).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			if _, err := tx.Exec("ALTER TABLE users ADD COLUMN " + column + " INTEGER NOT NULL DEFAULT 0"); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := tx.Exec("CREATE UNIQUE INDEX IF NOT EXISTS users_sub_id ON users(sub_id); PRAGMA user_version=7"); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (s *Store) Users(ctx context.Context) ([]config.User, error) {

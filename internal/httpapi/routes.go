@@ -43,8 +43,10 @@ func New(deps Dependencies) *chi.Mux {
 		})
 	})
 	r.Route("/api", func(r chi.Router) {
+		r.Use(controlAccess(s))
 		mountNodes(r, s.DB)
-		mountReplication(r, s)
+		mountControl(r, deps)
+		mountRecovery(r, deps)
 		mountAssignment(r, s)
 		mountXrayConfig(r, s, deps.Collector.Address())
 		mountActivity(r, s)

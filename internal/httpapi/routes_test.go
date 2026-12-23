@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -103,5 +105,42 @@ func TestProviderQuotaAPI(t *testing.T) {
 	status = put(`{"direction":"tx","limit_bytes":50,"used_bytes":0}`, 200)
 	if status.Blocked || status.Used != 0 {
 		t.Fatalf("reset failed: %+v", status)
+	}
+}
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
+}
+
+func TestPromotionExtendsOnlyItsOwnDeadline(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	for _, path := range []string{"/api/nodes/target/promote", "/api/nodes"} {
+		promote := strings.HasSuffix(path, "/promote")
+		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		var called bool
+		handler := controlAccess(s)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			called = true
+			deadline, ok := r.Context().Deadline()
+			if ok != promote || w.deadline.IsZero() == promote {
+				t.Fatalf("unexpected deadlines for %s", path)
+			}
+			if promote && (deadline.Before(time.Now().Add(24*time.Second)) || !deadline.Before(w.deadline) || time.Until(w.deadline) >= time.Minute) {
+				t.Fatalf("invalid transfer deadlines: %v, %v", deadline, w.deadline)
+			}
+		}))
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
+		if !called {
+			t.Fatalf("%s: %s", path, w.Body.String())
+		}
 	}
 }

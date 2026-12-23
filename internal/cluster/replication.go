@@ -2,280 +2,640 @@ package cluster
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
-	"math/rand/v2"
 	"net/http"
 	"os"
-	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"vpnpanel/internal/store"
+	"vpnpanel/internal/subscription"
 )
 
-type replicationPeer struct {
-	peer      Peer
-	have      store.VersionVector
-	due       time.Time
-	delay     time.Duration
-	running   bool
-	lastError string
+type packet struct {
+	Protection    Protection
+	Archive       []byte `json:",omitempty"`
+	Chain         []appointment
+	Prepare       bool
+	KnownActivity string
+	Data          store.Snapshot
+	Quota         json.RawMessage
+	Settings      *subscription.Settings
+	Promote       *appointment
+	Peers         []Peer
+	History       store.Snapshot
+}
+type reply struct {
+	LatestArchive string
+	ArchiveReady  bool
+	Receipt       []byte
+	Digest        string
+	ListenerError string
+	Metrics       json.RawMessage
+	Candidate     ed25519.PublicKey
+	Activity      store.Snapshot
 }
 
-type retryError struct {
-	status int
-	after  time.Duration
+func digest(data store.Snapshot) string {
+	raw, _ := json.Marshal(data)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
-
-func (e retryError) Error() string {
-	if e.status == http.StatusRequestEntityTooLarge {
-		return fmt.Sprintf("HTTP 413: check proxy request body limit (need %d bytes)", store.ReplicationWireLimit)
+func shared(ctx context.Context, tx *sql.Tx, all bool) (store.Snapshot, error) {
+	tables := store.ClientTables
+	if all {
+		tables = store.Shared
 	}
-	return fmt.Sprintf("HTTP %d", e.status)
+	return store.ReadSnapshot(ctx, tx, tables, "")
 }
-
-func retryDelay(value string) time.Duration {
-	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
-		return time.Duration(seconds) * time.Second
+func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply, error) {
+	var out reply
+	var in packet
+	raw, err := body(r)
+	if err == nil && r.Header.Get("Content-Encoding") == "gzip" {
+		gz, e := gzip.NewReader(bytes.NewReader(raw))
+		if e != nil {
+			return out, e
+		}
+		defer gz.Close()
+		raw, err = io.ReadAll(io.LimitReader(gz, expandedLimit+1))
 	}
-	if at, err := http.ParseTime(value); err == nil {
-		return max(0, time.Until(at))
+	if err != nil || len(raw) > expandedLimit || json.Unmarshal(raw, &in) != nil {
+		return out, errors.New("bad packet")
 	}
-	return 0
-}
+	ctx := r.Context()
+	self, err := s.Identity()
+	if err != nil {
+		return out, err
+	}
+	st, err := Load(s.DB)
+	if err != nil {
+		return out, err
+	}
+	denied := errors.New("invalid authority")
+	reset, err := st.authority(in)
+	if err != nil {
+		return out, err
+	}
+	// A lost activation response must not reapply the transfer or overwrite newer edits.
+	epoch := len(in.Chain)
+	if in.Promote != nil && epoch > 0 && len(st.Chain) > epoch && st.Chain[epoch].ID == self.ID {
+		previous := State{Chain: st.Chain[:epoch+1]}
+		if !previous.accept(append(in.Chain, *in.Promote)) || !Verify(r, self.ID, in.Chain[epoch-1].Public) {
+			return out, denied
+		}
+		err = s.DB.QueryRow("SELECT signature FROM receipts WHERE epoch=?", epoch).Scan(&out.Receipt)
+		return out, err
+	}
+	if st.Role != "worker" && st.Role != "standalone" || !st.accept(in.Chain) || !Verify(r, self.ID, in.Chain[len(in.Chain)-1].Public) {
+		return out, denied
+	}
+	if !Remember(s.DB, r) {
+		return out, denied
+	}
+	if len(in.Archive) > 0 {
+		if st.Role != "worker" || reset || len(st.Protection.Owners) == 0 {
+			return out, denied
+		}
+		tx, e := s.DB.BeginTx(ctx, nil)
+		if e != nil {
+			return out, e
+		}
+		defer tx.Rollback()
+		if e = retain(tx, in.Archive, time.Now().Unix()); e != nil {
+			return out, e
+		}
+		return out, tx.Commit()
+	}
+	if st.Role == "standalone" {
+		if in.Promote != nil {
+			return out, denied
+		}
 
-type exchangeResult struct {
-	state *replicationPeer
-	have  store.VersionVector
-	busy  bool
-	err   error
-}
-
-func Run(ctx context.Context, s *store.Store) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	publish := time.NewTimer(0)
-	defer publish.Stop()
-	compact := time.NewTicker(time.Minute)
-	defer compact.Stop()
-	const parallel = 4
-	results := make(chan exchangeResult, parallel)
-	peers := map[string]*replicationPeer{}
-	var workers sync.WaitGroup
-	defer workers.Wait()
-	running := 0
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-publish.C:
-			if err := s.PublishTraffic(ctx, time.Now()); err != nil && ctx.Err() == nil {
-				log.Printf("publish traffic: %v", err)
-			}
-			const interval = 5 * time.Minute
-			publish.Reset(time.Until(time.Now().Truncate(interval).Add(interval)))
-		case <-compact.C:
-			if err := s.CompactReplication(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("replication compact: %v", err)
-			}
-		case result := <-results:
-			running--
-			result.state.finish(result)
-		case now := <-ticker.C:
-			if err := s.ReconcileReplicatedUsers(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("replication users: %v", err)
-			}
-			current, err := replicationPeers(ctx, s)
-			if err != nil {
-				log.Printf("replication peers: %v", err)
-				continue
-			}
-			for id, p := range current {
-				state := peers[id]
-				if state == nil || (!state.running && state.peer != p) {
-					peers[id] = &replicationPeer{peer: p, delay: time.Second}
-				}
-			}
-			for id, state := range peers {
-				if _, ok := current[id]; !ok && !state.running {
-					delete(peers, id)
-				}
-			}
-			var ready []*replicationPeer
-			for id, state := range peers {
-				if _, ok := current[id]; !ok || state.running || state.due.After(now) {
-					continue
-				}
-				ready = append(ready, state)
-			}
-			sort.Slice(ready, func(i, j int) bool {
-				if ready[i].due.Equal(ready[j].due) {
-					return ready[i].peer.ID < ready[j].peer.ID
-				}
-				return ready[i].due.Before(ready[j].due)
-			})
-			for _, state := range ready[:min(len(ready), parallel-running)] {
-				state.running = true
-				running++
-				workers.Go(func() {
-					have, busy, err := exchange(ctx, s, state.peer, state.have)
-					results <- exchangeResult{state, have, busy, err}
-				})
+		st.Role = "worker"
+	}
+	st.Chain = in.Chain
+	if in.Prepare {
+		_, st.Private, err = ed25519.GenerateKey(nil)
+		if err != nil {
+			return out, err
+		}
+	}
+	if len(st.Private) == ed25519.PrivateKeySize {
+		out.Candidate = st.Private.Public().(ed25519.PublicKey)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if reset {
+		if err = clearAuthority(tx); err != nil {
+			return out, err
+		}
+		for _, t := range store.Activity {
+			if _, err = tx.Exec("DELETE FROM "+t.Name+" WHERE "+t.Owner+"<>?", self.ID); err != nil {
+				return out, err
 			}
 		}
 	}
+	if len(st.Protection.Owners) > 0 {
+		var at int64
+		out.LatestArchive, at, err = latest(tx)
+		if err != nil {
+			return out, err
+		}
+		out.ArchiveReady = time.Now().Unix()-at >= int64(minimumInterval/time.Second)
+	}
+	if in.Promote != nil {
+		a := *in.Promote
+		chain := append(st.Chain, a)
+		if !st.accept(chain) || a.ID != self.ID || !bytes.Equal(a.Public, out.Candidate) {
+			return out, denied
+		}
+		out.Receipt = ed25519.Sign(st.Private, append([]byte("activated/"), a.Signature...))
+		if _, err = tx.Exec("INSERT INTO receipts VALUES(?,?)", epoch, out.Receipt); err != nil {
+			return out, err
+		}
+		st.Role = "leader"
+		st.Chain = chain
+		for _, p := range in.Peers {
+			if _, err = p.Validate(); err != nil {
+				return out, err
+			}
+			if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", p.ID, p.Name, p.URL, p.Key); err != nil {
+				return out, err
+			}
+		}
+		if err = in.History.ImportOthers(ctx, tx, self.ID); err != nil {
+			return out, err
+		}
+		if _, err = tx.Exec("DELETE FROM external_usage"); err != nil {
+			return out, err
+		}
+	} else {
+		out.Activity, err = store.ReadSnapshot(ctx, tx, store.Activity, self.ID)
+		if err != nil {
+			return out, err
+		}
+		if digest(out.Activity) == in.KnownActivity {
+			out.Activity = nil
+		}
+		if len(in.Quota) > 0 && in.Quota[0] == '[' {
+			if _, err = tx.Exec("DELETE FROM external_usage"); err != nil {
+				return out, err
+			}
+			if _, err = tx.Exec("INSERT INTO external_usage SELECT value->>0,value->>1,value->>2 FROM json_each(?)", string(in.Quota)); err != nil {
+				return out, err
+			}
+		}
+	}
+	if in.Data != nil {
+		tables := store.Shared
+		if in.Promote == nil {
+			tables = store.ClientTables
+		}
+		if err = in.Data.Apply(ctx, tx, tables, ""); err != nil {
+			return out, err
+		}
+	}
+	current, err := shared(ctx, tx, false)
+	if err != nil {
+		return out, err
+	}
+	out.Digest = digest(current)
+	if err = st.save(tx); err != nil {
+		return out, err
+	}
+	if err = tx.Commit(); err != nil {
+		return out, err
+	}
+	if in.Promote != nil {
+		s.Notify()
+	}
+	if in.Settings != nil && sub != nil {
+		local := sub.Status()["settings"].(subscription.Settings)
+		next := *in.Settings
+		next.PublicURL = local.PublicURL
+		if local != next || (next.Enabled && !sub.Status()["running"].(bool)) {
+			if e := sub.Apply(ctx, next, true); e != nil {
+				out.ListenerError = e.Error()
+			}
+		}
+	}
+	return out, err
 }
 
-func (p *replicationPeer) finish(r exchangeResult) {
-	p.running = false
-	switch {
-	case r.err != nil:
-		if p.lastError != r.err.Error() {
-			log.Printf("replication with %q: %v", p.peer.ID, r.err)
-		}
-		p.lastError = r.err.Error()
-		if errors.Is(r.err, store.ErrSnapshotAhead) {
-			p.have = nil
-		}
-		p.delay = min(2*p.delay, 2*time.Minute)
-	case r.busy:
-		p.lastError = ""
-		p.delay = time.Second
-	default:
-		p.lastError = ""
-		p.delay = min(2*p.delay, 20*time.Second)
-	}
-	if r.err == nil {
-		p.have = r.have
-	}
-	delay := p.delay + time.Duration(rand.Int64N(int64(p.delay/4)))
-	var retry retryError
-	if errors.As(r.err, &retry) {
-		delay = max(delay, retry.after)
-	}
-	p.due = time.Now().Add(delay)
-}
+const expandedLimit = 64 << 20
 
-func replicationPeers(ctx context.Context, s *store.Store) (map[string]Peer, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id,name,url,api_key FROM panel_nodes UNION ALL SELECT id,name,url,api_key FROM replication_contacts WHERE id NOT IN (SELECT id FROM panel_nodes)")
+func encodePacket(in packet) ([]byte, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > expandedLimit {
+		return nil, errors.New("снимок превышает 64 МиБ")
+	}
+	var buf bytes.Buffer
+	writer, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if _, err = writer.Write(raw); err != nil {
+		return nil, err
+	}
+	if err = writer.Close(); err != nil {
+		return nil, err
+	}
+	if buf.Len() > Limit {
+		return nil, errors.New("сжатый снимок превышает 8 МиБ")
+	}
+	return buf.Bytes(), nil
+}
+func send(ctx context.Context, st State, p Peer, in packet) (reply, error) {
+	var out reply
+	if _, err := p.Validate(); err != nil {
+		return out, err
+	}
+	raw, err := encodePacket(in)
+	if err != nil {
+		return out, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", p.URL+"/node-api/control", bytes.NewReader(raw))
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.Key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+	if err = st.Sign(req, p.ID, "control"); err != nil {
+		return out, err
+	}
+	client := http.Client{Transport: Transport, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return out, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return out, fmt.Errorf("HTTP %d", res.StatusCode)
+	}
+	err = json.NewDecoder(io.LimitReader(res.Body, expandedLimit)).Decode(&out)
+	return out, err
+}
+func peers(db *sql.DB) ([]Peer, error) {
+	rows, err := db.Query("SELECT id,name,url,api_key FROM panel_nodes")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	peers := map[string]Peer{}
+	var result []Peer
 	for rows.Next() {
 		var p Peer
-		if err := rows.Scan(&p.ID, &p.Name, &p.URL, &p.Key); err != nil {
+		if err = rows.Scan(&p.ID, &p.Name, &p.URL, &p.Key); err != nil {
 			return nil, err
 		}
-		if _, err := p.Validate(); err == nil {
-			peers[p.ID] = p
-		}
+		result = append(result, p)
 	}
-	return peers, rows.Err()
+	return result, rows.Err()
 }
-
-var replicationClient = &http.Client{Transport: Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
-func exchange(ctx context.Context, s *store.Store, p Peer, remoteHave store.VersionVector) (store.VersionVector, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	have, err := s.ReplicationVector(ctx)
+func snapshot(ctx context.Context, s *store.Store, st State, p Peer, full bool) (packet, error) {
+	in := packet{Chain: st.Chain, Protection: st.Protection}
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, false, err
+		return in, err
 	}
-	message := store.ReplicationRequest{Have: have}
-	if p.Key != "" && strings.HasPrefix(p.URL, "https://") {
-		self, err := s.Identity()
-		if err != nil {
-			return nil, false, err
-		}
-		key := os.Getenv("VPNPANEL_NODE_KEY")
-		contact := Peer{ID: self.ID, Name: self.Name, URL: self.URL, Key: key}
-		if address, err := contact.Validate(); err == nil && address.Scheme == "https" {
-			message.Sender = &store.ReplicationContact{Identity: self, Key: key}
-		}
-	}
-	if remoteHave != nil {
-		message.Page, err = s.ReplicationChanges(ctx, remoteHave)
-		if err != nil {
-			return nil, false, err
-		}
-	}
-	var raw bytes.Buffer
-	encoder := json.NewEncoder(&raw)
-	encoder.SetEscapeHTML(false)
-	if err = encoder.Encode(message); err != nil {
-		return nil, false, err
-	}
-	if raw.Len() > store.ReplicationWireLimit {
-		return nil, false, fmt.Errorf("replication request exceeds wire limit")
-	}
-	response, err := replicationRequest(ctx, p, &raw)
+	defer tx.Rollback()
+	in.Data, err = shared(ctx, tx, full)
 	if err != nil {
-		return nil, false, err
+		return in, err
 	}
-	defer response.Body.Close()
-	switch response.StatusCode {
-	case http.StatusOK:
-	case http.StatusPreconditionFailed:
-		return nil, false, store.ErrSnapshotAhead
-	default:
-		retry := retryError{status: response.StatusCode}
-		switch response.StatusCode {
-		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-			retry.after = retryDelay(response.Header.Get("Retry-After"))
-		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge:
-			retry.after = 2 * time.Minute
-		}
-		return nil, false, retry
+	if full {
+		in.History, err = store.ReadSnapshot(ctx, tx, store.Activity, "")
+		return in, err
 	}
-	var reply store.ReplicationRequest
-	limited := &io.LimitedReader{R: response.Body, N: store.ReplicationWireLimit + 1}
-	decoder := json.NewDecoder(limited)
-	if err = decoder.Decode(&reply); err != nil {
-		return nil, false, err
+	known, err := store.ReadSnapshot(ctx, tx, store.Activity, p.ID)
+	if err != nil {
+		return in, err
 	}
-	if reply.Have == nil || decoder.Decode(new(any)) != io.EOF || limited.N == 0 {
-		return nil, false, fmt.Errorf("invalid replication reply")
+	in.KnownActivity = digest(known)
+	var raw string
+	err = tx.QueryRow("SELECT json_group_array(json_array(user_id,period,total)) FROM (SELECT user_id,period,sum(limited_up+limited_down) total FROM xray_usage WHERE node_id<>? AND period=? GROUP BY user_id,period)", p.ID, store.BillingPeriod(time.Now())).Scan(&raw)
+	if err != nil {
+		return in, err
 	}
-	if err = s.ApplyReplication(ctx, reply.Page); err != nil {
-		return nil, false, err
+	in.Quota = json.RawMessage(raw)
+	var settings []byte
+	err = tx.QueryRow("SELECT body FROM subscription_settings").Scan(&settings)
+	if errors.Is(err, sql.ErrNoRows) {
+		return in, nil
 	}
-	busy := message.Page.More || reply.Page.More || len(message.Page.Operations) > 0 || len(reply.Page.Operations) > 0 || len(message.Page.Traffic) > 0 || len(reply.Page.Traffic) > 0 || remoteHave == nil
-	if remoteHave != nil && !message.Page.More && !reply.Page.More {
-		if err = clearRemovedPeer(ctx, s, p.ID); err != nil {
-			return nil, false, err
-		}
+	if err == nil {
+		err = json.Unmarshal(settings, &in.Settings)
 	}
-	return reply.Have, busy, nil
+	return in, err
 }
-
-func replicationRequest(ctx context.Context, p Peer, body io.Reader) (*http.Response, error) {
-	endpoint := strings.TrimRight(p.URL, "/") + "/api/sync"
-	if p.Key != "" {
-		endpoint = strings.TrimRight(p.URL, "/") + "/node-api/sync"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
+func syncPeer(ctx context.Context, s *store.Store, st State, p Peer, prepare bool) (ed25519.PublicKey, error) {
+	in, err := snapshot(ctx, s, st, p, false)
 	if err != nil {
 		return nil, err
 	}
-	if p.Key != "" {
-		req.Header.Set("Authorization", "Bearer "+p.Key)
+	in.Prepare = prepare
+	data := in.Data
+	in.Data = nil
+	out, err := send(ctx, st, p, in)
+	if err != nil {
+		return nil, err
 	}
-	req.Header.Set("X-Panel-Request", "1")
-	req.Header.Set("Content-Type", "application/json")
-	return replicationClient.Do(req)
+	if out.Digest != digest(data) {
+		in.Prepare = false
+		in.Data = data
+		if out.Activity != nil {
+			in.KnownActivity = digest(out.Activity)
+		}
+		previousActivity := out.Activity
+		out, err = send(ctx, st, p, in)
+		if err != nil {
+			return nil, err
+		}
+		if out.Activity == nil {
+			out.Activity = previousActivity
+		}
+		if out.Digest != digest(data) {
+			return nil, errors.New("snapshot mismatch")
+		}
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if out.Activity != nil {
+		if err = out.Activity.Apply(ctx, tx, store.Activity, p.ID); err != nil {
+			return nil, err
+		}
+	}
+	if len(out.Metrics) > 65536 {
+		return nil, errors.New("metrics too large")
+	}
+	if _, err = tx.Exec("INSERT INTO node_sync VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,error='',metrics=excluded.metrics", p.ID, time.Now().Unix(), "", string(out.Metrics)); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	if !prepare {
+		if err = replicateArchive(ctx, s, st, p, out.LatestArchive, out.ArchiveReady); err != nil {
+			return nil, fmt.Errorf("архив: %w", err)
+		}
+	}
+	if out.ListenerError != "" {
+		return nil, fmt.Errorf("подписки: %.256s", out.ListenerError)
+	}
+	return out.Candidate, nil
 }
 
-func clearRemovedPeer(ctx context.Context, s *store.Store, id string) error {
-	_, err := s.DB.ExecContext(ctx, "DELETE FROM replication_contacts WHERE id=? AND id NOT IN (SELECT id FROM panel_nodes)", id)
-	return err
+// Transfer runs under the exclusive control lock. Persist the decision before
+// contacting the successor so a restart can never restore two writable panels.
+func Transfer(ctx context.Context, s *store.Store, id string) error {
+	st, err := Load(s.DB)
+	if err != nil {
+		return err
+	}
+	if st.Role != "leader" {
+		return errors.New("передача доступна только головному узлу")
+	}
+	self, err := s.Identity()
+	if err != nil {
+		return err
+	}
+	old := Peer{self.ID, self.Name, self.URL, os.Getenv("VPNPANEL_NODE_KEY")}
+	if _, err = old.Validate(); err != nil || len(old.Key) < 32 {
+		return errors.New("укажите URL и ключ текущего узла")
+	}
+	nodes, err := peers(s.DB)
+	if err != nil {
+		return err
+	}
+	for _, p := range nodes {
+		if p.ID != id {
+			continue
+		}
+		pub, err := syncPeer(ctx, s, st, p, true)
+		if err != nil {
+			return err
+		}
+		if len(pub) != ed25519.PublicKeySize {
+			return errors.New("invalid candidate")
+		}
+		a := appointment{ID: id, Public: pub}
+		a.Signature = ed25519.Sign(st.Private, a.message(len(st.Chain)))
+		st.Pending = &p
+		st.Next = &a
+		st.Role = "transferring"
+		in, err := handoff(ctx, s, st)
+		if err != nil {
+			return err
+		}
+		if _, err = encodePacket(in); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec("INSERT INTO handoff VALUES(1,?)", raw); err != nil {
+			return err
+		}
+		if err = st.save(tx); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		s.Notify()
+		return nil
+	}
+	return errors.New("сервер не найден")
+}
+func handoff(ctx context.Context, s *store.Store, st State) (packet, error) {
+	in, err := snapshot(ctx, s, st, *st.Pending, true)
+	if err != nil {
+		return in, err
+	}
+	in.Promote = st.Next
+	nodes, err := peers(s.DB)
+	if err != nil {
+		return in, err
+	}
+	for _, p := range nodes {
+		if p.ID != st.Pending.ID {
+			if p.Key == os.Getenv("VPNPANEL_NODE_KEY") {
+				return in, errors.New("используйте разные ключи узлов")
+			}
+			in.Peers = append(in.Peers, p)
+		}
+	}
+	self, err := s.Identity()
+	if err != nil {
+		return in, err
+	}
+	in.Peers = append(in.Peers, Peer{self.ID, self.Name, self.URL, os.Getenv("VPNPANEL_NODE_KEY")})
+	return in, nil
+}
+func complete(ctx context.Context, s *store.Store, st State) error {
+	var raw []byte
+	var in packet
+	err := s.DB.QueryRowContext(ctx, "SELECT body FROM handoff").Scan(&raw)
+	if err != nil {
+		return err
+	}
+	if err = json.Unmarshal(raw, &in); err != nil {
+		return err
+	}
+	out, err := send(ctx, st, *st.Pending, in)
+	if err != nil {
+		return err
+	}
+	if !ed25519.Verify(st.Next.Public, append([]byte("activated/"), st.Next.Signature...), out.Receipt) {
+		return errors.New("missing activation receipt")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM archive_source; DELETE FROM handoff; DELETE FROM panel_nodes; DELETE FROM templates WHERE kind='server' AND id NOT IN (SELECT template_id FROM node_config)"); err != nil {
+		return err
+	}
+	for _, t := range store.Activity {
+		if _, err = tx.Exec("DELETE FROM " + t.Name + " WHERE " + t.Owner + "<>(SELECT uuid FROM node_identity)"); err != nil {
+			return err
+		}
+	}
+	next := State{Role: "worker", Protection: st.Protection, Chain: append(st.Chain, *st.Next)}
+	if err = next.save(tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	// Remove pages containing the former signing key from the WAL after demotion.
+	if _, err = s.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		log.Printf("checkpoint: %v", err)
+	}
+	return nil
+}
+
+// Each node has a single sender. Coalesce bursts while a request is in flight.
+func Run(ctx context.Context, s *store.Store) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	queues := map[Peer]chan struct{}{}
+	var workers sync.WaitGroup
+	defer func() {
+		for _, q := range queues {
+			close(q)
+		}
+		workers.Wait()
+	}()
+	s.Notify()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-s.Wake:
+		}
+		if err := s.PublishTraffic(ctx, time.Now()); err != nil {
+			log.Printf("traffic: %v", err)
+		}
+		st, err := Load(s.DB)
+		if err != nil {
+			log.Printf("role: %v", err)
+			continue
+		}
+		if st.Role == "transferring" {
+			s.Control.Lock()
+			st, err = Load(s.DB)
+			if err == nil && st.Role == "transferring" {
+				err = complete(ctx, s, st)
+			}
+			s.Control.Unlock()
+			if err != nil {
+				log.Printf("handoff: %v", err)
+				continue
+			}
+			st.Role = "worker"
+		}
+		current := map[Peer]bool{}
+		if st.Role == "leader" {
+			s.Control.RLock()
+			fresh, loadErr := Load(s.DB)
+			if loadErr == nil {
+				loadErr = createArchive(ctx, s, fresh, time.Now().Unix())
+			}
+			if loadErr != nil {
+				log.Printf("archive: %v", loadErr)
+				_, _ = s.DB.ExecContext(ctx, "INSERT OR REPLACE INTO archive_status VALUES(1,?)", loadErr.Error())
+			} else {
+				_, _ = s.DB.ExecContext(ctx, "DELETE FROM archive_status")
+			}
+			s.Control.RUnlock()
+			nodes, err := peers(s.DB)
+			if err != nil {
+				log.Printf("inventory: %v", err)
+				continue
+			}
+			for _, p := range nodes {
+				current[p] = true
+				q := queues[p]
+				if q == nil {
+					q = make(chan struct{}, 1)
+					queues[p] = q
+					workers.Go(func() {
+						for range q {
+							poll(ctx, s, p)
+						}
+					})
+				}
+				select {
+				case q <- struct{}{}:
+				default:
+				}
+			}
+		}
+		for p, q := range queues {
+			if !current[p] {
+				close(q)
+				delete(queues, p)
+			}
+		}
+	}
+}
+func poll(ctx context.Context, s *store.Store, p Peer) {
+	s.Control.RLock()
+	defer s.Control.RUnlock()
+	st, err := Load(s.DB)
+	if err != nil || st.Role != "leader" {
+		return
+	}
+	var exists bool
+	if err = s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM panel_nodes WHERE id=? AND url=? AND api_key=?)", p.ID, p.URL, p.Key).Scan(&exists); err != nil || !exists {
+		return
+	}
+	if _, err = syncPeer(ctx, s, st, p, false); err != nil {
+		log.Printf("sync %s: %v", p.ID, err)
+		_, _ = s.DB.ExecContext(ctx, "INSERT INTO node_sync VALUES(?,?,?,'null') ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,error=excluded.error", p.ID, time.Now().Unix(), err.Error())
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -53,11 +54,21 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			nodes = append(nodes, id)
 		}
 		slices.Sort(nodes[1:])
+		rows.Close()
+		st, err := cluster.Load(db)
+		if err != nil {
+			httpx.Fail(w, 500, "Ошибка роли")
+			return
+		}
 		items := make([]map[string]any, 0, len(all))
 		for _, id := range nodes[1:] {
-			items = append(items, map[string]any{"id": id, "name": all[id].Name, "url": all[id].URL, "managed": true})
+			var checked int64
+			var issue string
+			var metrics string
+			_ = db.QueryRow("SELECT checked,error,metrics FROM node_sync WHERE id=?", id).Scan(&checked, &issue, &metrics)
+			items = append(items, map[string]any{"id": id, "name": all[id].Name, "url": all[id].URL, "managed": true, "checked": checked, "sync_error": issue, "metrics": json.RawMessage(orNull(metrics))})
 		}
-		httpx.Write(w, 200, map[string]any{"nodes": nodes, "items": items, "self": self, "error": ""})
+		httpx.Write(w, 200, map[string]any{"role": st.Role, "nodes": nodes, "items": items, "self": self, "error": ""})
 	})
 	save := func(w http.ResponseWriter, req *http.Request) {
 		var input struct {
@@ -134,24 +145,27 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			httpx.Fail(w, 400, "Укажите имя длиной от 1 до 120 байт")
 			return
 		}
+		if p.Key == os.Getenv("VPNPANEL_NODE_KEY") && p.Key != "" {
+			httpx.Fail(w, 400, "У каждого узла должен быть собственный ключ")
+			return
+		}
+		if len(p.Key) < 32 {
+			httpx.Fail(w, 400, "Укажите ключ узла")
+			return
+		}
 		target, err := p.Validate()
 		if err != nil {
 			httpx.Fail(w, 400, err.Error())
 			return
 		}
-		if id == "" {
-			endpoint := "/api/status"
-			if p.Key != "" {
-				endpoint = "/node-api/status"
-			}
+		if id == "" || input.Code != "" || input.Peer.Key != "" {
+			endpoint := "/node-api/status"
 			probe, err := http.NewRequestWithContext(req.Context(), http.MethodGet, target.String()+endpoint, nil)
 			if err != nil {
 				httpx.Fail(w, 400, "Некорректный адрес узла")
 				return
 			}
-			if p.Key != "" {
-				probe.Header.Set("Authorization", "Bearer "+p.Key)
-			}
+			probe.Header.Set("Authorization", "Bearer "+p.Key)
 			client := &http.Client{Transport: cluster.Transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			response, err := client.Do(probe)
 			if err != nil {
@@ -167,7 +181,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 				httpx.Fail(w, 502, "Узел не передал свой UUID")
 				return
 			}
-			if input.Code != "" && len(p.ID) == 36 && p.ID != identity.ID {
+			if id != "" && id != identity.ID || input.Code != "" && len(p.ID) == 36 && p.ID != identity.ID {
 				httpx.Fail(w, 409, "UUID узла не совпадает со строкой подключения")
 				return
 			}
@@ -183,13 +197,28 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			}
 		}
 		if id == "" {
-			result, err := db.ExecContext(req.Context(), "INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING", p.ID, p.Name, p.URL, p.Key)
+			tx, err := db.BeginTx(req.Context(), nil)
+			if err != nil {
+				httpx.Fail(w, 500, "Ошибка транзакции")
+				return
+			}
+			defer tx.Rollback()
+			var own string
+			if tx.QueryRow("SELECT uuid FROM node_identity").Scan(&own) != nil || cluster.Lead(tx, own) != nil {
+				httpx.Fail(w, 409, "Ошибка назначения роли")
+				return
+			}
+			result, err := tx.ExecContext(req.Context(), "INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING", p.ID, p.Name, p.URL, p.Key)
 			if err != nil {
 				httpx.Fail(w, 500, "Не удалось добавить сервер")
 				return
 			}
 			if count, _ := result.RowsAffected(); count == 0 {
 				httpx.Fail(w, 409, "Сервер с таким именем уже есть")
+				return
+			}
+			if tx.Commit() != nil {
+				httpx.Fail(w, 500, "Ошибка сохранения")
 				return
 			}
 		} else {
@@ -240,19 +269,29 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			httpx.Fail(w, 502, "Неверные настройки узла")
 			return
 		}
+		{
+			st, err := cluster.Load(db)
+			if err != nil || st.Role != "leader" || st.Sign(req, id, endpoint) != nil {
+				httpx.Fail(w, 403, "Ошибка подписи")
+				return
+			}
+		}
 		proxy := &httputil.ReverseProxy{
+			ModifyResponse: func(res *http.Response) error {
+				res.Header = http.Header{"Content-Type": []string{"application/json"}, "X-Content-Type-Options": []string{"nosniff"}, "Cache-Control": []string{"no-store"}}
+				return nil
+			},
 			Transport: cluster.Transport,
 			Rewrite: func(r *httputil.ProxyRequest) {
 				r.SetURL(u)
-				r.Out.URL.Path = u.Path + "/api/" + endpoint
+				r.Out.URL.Path = u.Path + "/node-api/" + endpoint
 				r.Out.URL.RawPath = ""
 				r.Out.URL.RawQuery = ""
-				r.Out.Header.Del("Cookie")
-				r.Out.Header.Del("Authorization")
-				if p.Key != "" {
-					r.Out.URL.Path = u.Path + "/node-api/" + endpoint
-					r.Out.Header.Set("Authorization", "Bearer "+p.Key)
+				r.Out.Header = http.Header{"Content-Type": []string{"application/json"}}
+				for _, k := range []string{"X-Control-Time", "X-Control-Signature", "X-Panel-Request"} {
+					r.Out.Header.Set(k, r.In.Header.Get(k))
 				}
+				r.Out.Header.Set("Authorization", "Bearer "+p.Key)
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 				httpx.Fail(w, 502, "Узел недоступен")
@@ -260,4 +299,11 @@ func mountNodes(r chi.Router, db *sql.DB) {
 		}
 		proxy.ServeHTTP(w, req)
 	}))
+}
+
+func orNull(value string) string {
+	if value == "" {
+		return "null"
+	}
+	return value
 }
