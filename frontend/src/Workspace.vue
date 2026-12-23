@@ -1,30 +1,35 @@
 <script setup lang="ts">
+import InputNumber from 'primevue/inputnumber'
+import { useConfirmation } from './confirm'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import ToggleSwitch from 'primevue/toggleswitch'
 import Select from 'primevue/select'
 import Notice from './Notice.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowDownToLine, ArrowDown, ArrowUp, CalendarDays, CaseSensitive, RotateCcw, Trash2, Server, ChevronRight, Plus, RefreshCw, Users } from 'lucide-vue-next'
-import { useRoute, onBeforeRouteLeave } from 'vue-router'
+import { useDraftGuard } from './drafts'
+import { useRoute } from 'vue-router'
 import { api } from './api'
-import ConfigEditor from './ConfigEditor.vue'
 import FormDialog from './FormDialog.vue'
-import Subscriptions from './Subscriptions.vue'
-import Servers from './Servers.vue'
-import Recovery from './Recovery.vue'
-import NodeLogs from './NodeLogs.vue'
 import NodeMetrics from './NodeMetrics.vue'
 import ProviderQuota from './ProviderQuota.vue'
 import { xrayStates, type ProviderQuota as Quota, type QuotaSettings } from './providerQuota'
 import UsageHistory from './UsageHistory.vue'
 import SubIdField from './SubIdField.vue'
-import ExpiryField from './ExpiryField.vue'
-import UserFields from './UserFields.vue'
-import UserActivity from './UserActivity.vue'
+
+const ConfigEditor = defineAsyncComponent(() => import('./ConfigEditor.vue'))
+const Servers = defineAsyncComponent(() => import('./Servers.vue'))
+const Subscriptions = defineAsyncComponent(() => import('./Subscriptions.vue'))
+const ExpiryField = defineAsyncComponent(() => import('./ExpiryField.vue'))
+const UserFields = defineAsyncComponent(() => import('./UserFields.vue'))
+const UserActivity = defineAsyncComponent(() => import('./UserActivity.vue'))
+const Recovery = defineAsyncComponent(() => import('./Recovery.vue'))
+const NodeLogs = defineAsyncComponent(() => import('./NodeLogs.vue'))
 
 type User = { id: string; name: string; uuid: string; limited_uuid: string; enabled: boolean; sub_id: string; expires_at: number; created_at: number; limited_bytes: number; limited_used_bytes?: number | null; total_main: number; total_limited: number; quota_limited: number; last_seen_at: number; subscription_last_seen_at: number; device_count: number; unknown_client_count: number }
 type Template = { id: string; name: string; kind: 'client' | 'server'; body: string }
+const ask = useConfirmation()
 const users = ref<User[]>([]), templates = ref<Template[]>([])
 const configUsers = ref<User[]>([])
 const role = ref('')
@@ -38,6 +43,11 @@ const inventoryError = ref('')
 const nodeStates = ref<Record<string, { online: boolean; status?: NodeStatus; history: MetricSample[] }>>({})
 const now = ref(Date.now())
 const openUsers = ref(new Set<string>())
+const editedUsers = ref(new Set<string>())
+function markEdited(id: string, dirty: boolean) {
+  if (dirty) editedUsers.value.add(id)
+  else editedUsers.value.delete(id)
+}
 function userToggle(id: string, event: Event) {
   if ((event.target as HTMLDetailsElement).open) openUsers.value.add(id)
   else openUsers.value.delete(id)
@@ -49,9 +59,8 @@ const sortDescending = ref(false)
 const sortLabel = computed(() => userSort.value === 'name' ? 'По имени. Переключить на срок' : 'По сроку. Переключить на имя')
 const directionLabel = computed(() => sortDescending.value ? 'По убыванию. Сортировать по возрастанию' : 'По возрастанию. Сортировать по убыванию')
 const nameOrder = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
-const visibleUsers = computed(() => {
-  const query = userSearch.value.trim().toLocaleLowerCase('ru')
-  return users.value.filter(user => !query || user.name.toLocaleLowerCase('ru').includes(query) || user.sub_id.toLowerCase().includes(query)).sort((a, b) => {
+const sortedUsers = computed(() => {
+  return [...users.value].sort((a, b) => {
     if (userSort.value === 'days') {
       // No-expiry users stay at the end in either direction.
       if (!a.expires_at && b.expires_at) return 1
@@ -62,6 +71,10 @@ const visibleUsers = computed(() => {
     const difference = nameOrder.compare(a.name, b.name) || a.id.localeCompare(b.id)
     return sortDescending.value ? -difference : difference
   })
+})
+const visibleUsers = computed(() => {
+  const query = userSearch.value.trim().toLocaleLowerCase('ru')
+  return new Set(sortedUsers.value.filter(user => !query || user.name.toLocaleLowerCase('ru').includes(query) || user.sub_id.toLowerCase().includes(query)).map(user => user.id))
 })
 function timeLeft(user: User) {
   if (!user.expires_at) return 'Без срока'
@@ -77,10 +90,15 @@ const node = computed(() => nodeStates.value[selectedNode.value]?.status)
 const editor = ref<InstanceType<typeof ConfigEditor>>()
 const loaded = ref(false)
 const addingUser = ref(false)
-const newLimit = ref<number | ''>('')
+const newLimit = ref<number | null>(null)
 const runtimeError = ref('')
-onBeforeRouteLeave(() => editor.value?.canLeave() ?? true)
-watch(tab, () => { closeAddUser(); runtimeError.value = '' })
+useDraftGuard(() => addingUser.value && !!(userName.value || newSubID.value || newExpiry.value || newLimit.value))
+watch(tab, () => {
+  closeAddUser()
+  openUsers.value.clear()
+  editedUsers.value.clear()
+  runtimeError.value = ''
+})
 function nodeLabel(id: string) {
   return id === 'local' ? selfNode.value.name : inventoryItems.value.find(item => item.id === id)?.name || id
 }
@@ -125,7 +143,7 @@ const switching = ref(false)
 async function setXray(enabled: boolean) {
   const target = selectedNode.value
   if (switching.value || !online.value) return
-  if (!enabled && node.value?.xray_state === 'running' && !window.confirm('Остановить Xray на ' + nodeLabel(target) + '? Активные подключения прервутся.')) return
+  if (!enabled && node.value?.xray_state === 'running' && !await ask('Остановить Xray на ' + nodeLabel(target) + '? Активные подключения прервутся.')) return
   switching.value = true
   error.value = ''
   try {
@@ -191,8 +209,7 @@ const uptime = computed(() => {
 })
 const userName = ref(''), error = ref(''), notice = ref(''), busy = ref(false)
 const newSubID = ref('')
-const newExpiry = ref('')
-const expirySeconds = (value: string) => value ? Math.floor(new Date(value).getTime() / 1000) : 0
+const newExpiry = ref(0)
 async function saveUser(u: User, changes: { name?: string; sub_id?: string; expires_at?: number; reset_main?: boolean; reset_limited?: boolean; limited_bytes?: number }) {
   await run(async () => {
     await api('/users/' + u.id, 'PATCH', changes)
@@ -224,7 +241,7 @@ async function refresh() {
   }
 }
 async function selectNode(id: string, force = false) {
-  if (busy.value || (!force && id === selectedNode.value) || editor.value?.canLeave() === false) return
+  if (busy.value || (!force && id === selectedNode.value) || await editor.value?.canLeave() === false) return
   selectedNode.value = id
   localStorage.setItem('vpnpanel.node', id)
   configUsers.value = []
@@ -233,10 +250,10 @@ async function selectNode(id: string, force = false) {
 }
 function closeAddUser() {
   addingUser.value = false
-  userName.value = ''; newSubID.value = ''; newExpiry.value = ''; newLimit.value = ''
+  userName.value = ''; newSubID.value = ''; newExpiry.value = 0; newLimit.value = null
 }
 async function addUser() { await run(async () => {
-  await api('/users', 'POST', { name: userName.value.trim(), sub_id: newSubID.value, expires_at: expirySeconds(newExpiry.value), limited_bytes: Math.round(Number(newLimit.value) * 1024 ** 3) })
+  await api('/users', 'POST', { name: userName.value.trim(), sub_id: newSubID.value, expires_at: newExpiry.value, limited_bytes: Math.round(Number(newLimit.value) * 1024 ** 3) })
   closeAddUser()
   userSearch.value = ''
   await refresh()
@@ -245,16 +262,13 @@ async function addUser() { await run(async () => {
 async function toggle(u: User) { await run(async () => {
   await api('/users/' + u.id, 'PATCH', { enabled: !u.enabled }); await refresh()
 }) }
-async function resetUserUUIDs(u: User) {
-  if (busy.value || !window.confirm('Сбросить оба UUID пользователя «' + u.name + '»? MAIN и LIMITED будут заменены новыми ключами.')) return
-  await run(async () => {
-    await api('/users/' + u.id, 'PATCH', { reset_main: true, reset_limited: true })
-    await refresh()
-    notice.value = 'Оба UUID сброшены'
-  })
+async function resetUserUUIDs(u: User, target: 'MAIN' | 'LIMITED' | 'both' = 'both') {
+  const label = target === 'both' ? 'оба UUID' : 'UUID ' + target
+  if (busy.value || !await ask('Заменить ' + label + ' у пользователя «' + u.name + '»? Старые ключи перестанут работать.', 'Заменить')) return
+  await saveUser(u, { reset_main: target !== 'LIMITED', reset_limited: target !== 'MAIN' })
 }
 async function deleteUser(u: User) {
-  if (busy.value || !window.confirm('Удалить пользователя «' + u.name + '»? Его ссылка подписки перестанет работать.')) return
+  if (busy.value || !await ask('Удалить пользователя «' + u.name + '»? Его ссылка подписки перестанет работать.')) return
   await run(async () => {
     await api('/users/' + u.id, 'DELETE')
     await refresh()
@@ -382,7 +396,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             <form class="dialog-fields" @submit.prevent="addUser">
               <label>Имя<InputText v-model="userName" maxlength="120" required :disabled="busy" /></label>
               <SubIdField v-model="newSubID" :disabled="busy" />
-              <label>Квота в месяц, ГиБ<input v-model.number="newLimit" type="number" min="0" :max="Number.MAX_SAFE_INTEGER / 1024 ** 3" step="any" placeholder="Без лимита" :disabled="busy"></label>
+              <label>Квота в месяц, ГиБ<InputNumber v-model="newLimit" locale="ru-RU" :use-grouping="false" :max-fraction-digits="12" :min="0" :max="Number.MAX_SAFE_INTEGER / 1024 ** 3" placeholder="Без лимита" :disabled="busy" /></label>
               <ExpiryField v-model="newExpiry" :disabled="busy" />
               <div class="dialog-actions"><Button type="submit" class="primary" :disabled="busy || !userName.trim()"><Plus :size="16" />Добавить</Button></div>
             </form>
@@ -396,11 +410,11 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             <Button class="icon-button" :aria-label="directionLabel" :title="directionLabel" @click="sortDescending = !sortDescending">
               <ArrowDown v-if="sortDescending" :size="16" /><ArrowUp v-else :size="16" />
             </Button>
-            <span class="subtle">{{ visibleUsers.length }} / {{ users.length }}</span>
+            <span class="subtle">{{ visibleUsers.size }} / {{ users.length }}</span>
           </div>
           <section class="panel users-panel">
-            <div v-if="!visibleUsers.length" class="empty"><Users :size="32" /><h2>{{ users.length ? 'Ничего не найдено' : 'Пока никого нет' }}</h2></div>
-            <details v-for="u in visibleUsers" :key="u.id" name="users" class="user-entry" @toggle="userToggle(u.id, $event)">
+            <div v-if="!visibleUsers.size" class="empty"><Users :size="32" /><h2>{{ users.length ? 'Ничего не найдено' : 'Пока никого нет' }}</h2></div>
+            <details v-for="u in sortedUsers" v-show="visibleUsers.has(u.id)" :key="u.id" name="users" class="user-entry" @toggle="userToggle(u.id, $event)">
               <summary class="user-summary">
                 <ChevronRight :size="16" />
                 <span class="user-identity">
@@ -426,9 +440,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
                     :disabled="busy" @click.stop @keydown.stop @update:model-value="toggle(u)" />
                 </span>
               </summary>
-              <UserFields :name="u.name" :sub-id="u.sub_id" :expires-at="u.expires_at" :limited-bytes="u.limited_bytes" :main="u.uuid" :limited="u.limited_uuid" :busy="busy" @save="saveUser(u, $event)">
-                <Button class="secondary" type="button" title="Сбросить UUID" aria-label="Сбросить UUID" :disabled="busy" @click="resetUserUUIDs(u)">
-                  <RotateCcw :size="16" /><span class="action-text">Сбросить UUID</span>
+              <UserFields v-if="openUsers.has(u.id) || editedUsers.has(u.id)" @dirty="markEdited(u.id, $event)"
+                :name="u.name" :sub-id="u.sub_id" :expires-at="u.expires_at" :limited-bytes="u.limited_bytes" :main="u.uuid" :limited="u.limited_uuid" :busy="busy" @save="saveUser(u, $event)" @reset="resetUserUUIDs(u, $event)">
+                <Button class="secondary" type="button" title="Сбросить оба UUID" aria-label="Сбросить оба UUID" :disabled="busy" @click="resetUserUUIDs(u)">
+                  <RotateCcw :size="16" /><span class="action-text">Сбросить оба UUID</span>
                 </Button>
                 <Button class="icon-button user-delete" type="button" title="Удалить пользователя" :aria-label="'Удалить пользователя ' + u.name"
                   :disabled="busy" @click="deleteUser(u)"><Trash2 :size="16" /></Button>

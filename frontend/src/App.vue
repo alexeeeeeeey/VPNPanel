@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDialog from 'primevue/confirmdialog'
 import Toast from 'primevue/toast'
 import { FileJson, Files, LayoutDashboard, Logs, LogOut, Rss, Server, Users } from 'lucide-vue-next'
 
@@ -31,5 +32,6 @@ const pages = [
     </aside>
     <main class="main"><RouterView /></main>
   </div>
+  <ConfirmDialog class="confirm-action" :base-z-index="4000" />
   <Toast position="top-right" :base-z-index="3000" />
 </template>

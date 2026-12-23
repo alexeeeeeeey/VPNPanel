@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import { useConfirmation } from './confirm'
+import { useDraft } from './drafts'
+import Password from 'primevue/password'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import FormDialog from './FormDialog.vue'
 import { useNotify } from './notices'
 import { computed, reactive, ref, watch } from 'vue'
-import { ChevronRight, Crown, Plus, Save } from 'lucide-vue-next'
+import { ChevronRight, Crown, Plus, Save, Undo2 } from 'lucide-vue-next'
 
+const ask = useConfirmation()
 const notify = useNotify()
 
 type Server = { id: string; name: string; url: string; managed: boolean; checked?: number; sync_error?: string }
@@ -37,6 +41,7 @@ watch(() => props.self, (current, previous) => {
   if (current.name !== previous.name || current.url !== previous.url) delete drafts.local
 })
 
+function discard(server: Server) { delete drafts[server.id] }
 function draft(server: Server) {
   return drafts[server.id] ??= { name: server.name, url: server.url, key: '', code: '' }
 }
@@ -44,6 +49,9 @@ function dirty(server: Server) {
   const value = draft(server)
   return value.name !== server.name || value.url !== server.url || !!value.key || !!value.code
 }
+useDraft(() => !!(adding.value && (id.value || url.value || key.value || code.value)) ||
+  [own.value, ...props.servers].some(server => !!drafts[server.id] && dirty(server)))
+
 function status(id: string) {
   return props.states[id]?.online == null ? 'Проверка' : props.states[id]?.online ? 'В сети' : 'Нет связи'
 }
@@ -85,13 +93,13 @@ async function submit(method: 'POST' | 'PUT' | 'DELETE', target: string, data?: 
     busy.value = false
   }
 }
-function transfer(server: Server) {
-  if (window.confirm('Передать управление серверу «' + server.name + '»? Он получит ключи всех узлов. Эта панель станет обычным узлом.')) {
+async function transfer(server: Server) {
+  if (await ask('Передать управление серверу «' + server.name + '»? Он получит ключи всех узлов. Эта панель станет обычным узлом.')) {
     void submit('POST', server.id, undefined, true)
   }
 }
-function remove(server: Server) {
-  if (!busy.value && window.confirm('Удалить подключение «' + server.name + '»?')) void submit('DELETE', server.id)
+async function remove(server: Server) {
+  if (!busy.value && await ask('Удалить подключение «' + server.name + '»?')) void submit('DELETE', server.id)
 }
 </script>
 
@@ -105,9 +113,9 @@ function remove(server: Server) {
       <template v-if="manual">
         <label>Имя узла<InputText v-model.trim="id" maxlength="120" required :disabled="busy" /></label>
         <label>URL панели<InputText v-model.trim="url" type="url" required :disabled="busy" placeholder="https://node.example.com/panel" /></label>
-        <label>API-ключ<InputText v-model="key" type="password" autocomplete="off" :disabled="busy" /></label>
+        <label>API-ключ<Password v-model="key" required toggle-mask :feedback="false" autocomplete="off" :disabled="busy" /></label>
       </template>
-      <label v-else>Строка подключения<InputText v-model.trim="code" type="password" autocomplete="off" required :disabled="busy" /></label>
+      <label v-else>Строка подключения<Password v-model.trim="code" toggle-mask :feedback="false" autocomplete="off" required :disabled="busy" /></label>
       <div class="dialog-actions">
         <Button class="secondary" type="button" :disabled="busy" @click="manual = !manual">{{ manual ? 'По строке' : 'Вручную' }}</Button>
         <Button type="submit" class="primary" :disabled="busy"><Plus :size="16" /> Добавить</Button>
@@ -126,6 +134,7 @@ function remove(server: Server) {
         <label>URL панели<InputText v-model.trim="draft(own).url" type="url" :disabled="busy" /></label>
         <label>UUID узла<InputText :model-value="self.id" readonly /></label>
         <div class="uuid-actions">
+          <Button v-if="dirty(own)" class="icon-button" type="button" aria-label="Отменить правки" title="Отменить правки" :disabled="busy" @click="discard(own)"><Undo2 :size="16" /></Button>
           <Button type="submit" v-if="dirty(own)" class="primary" :disabled="busy"><Save :size="16" /> Сохранить</Button>
         </div>
       </form>
@@ -139,11 +148,12 @@ function remove(server: Server) {
       <form class="card user-fields user-edit" @submit.prevent="submit('PUT', server.id, draft(server))">
         <label>Имя узла<InputText v-model.trim="draft(server).name" maxlength="120" required :disabled="busy || !server.managed" /></label>
         <label>URL панели<InputText v-model.trim="draft(server).url" type="url" required :disabled="busy || !server.managed" /></label>
-        <label>API-ключ<InputText v-model="draft(server).key" type="password" autocomplete="off" placeholder="Сохранённый ключ" :disabled="busy || !server.managed" /></label>
-        <label>Новая строка подключения<InputText v-model.trim="draft(server).code" type="password" autocomplete="off" :disabled="busy || !server.managed" /></label>
+        <label>API-ключ<Password v-model="draft(server).key" toggle-mask :feedback="false" autocomplete="off" placeholder="Сохранённый ключ" :disabled="busy || !server.managed" /></label>
+        <label>Новая строка подключения<Password v-model.trim="draft(server).code" toggle-mask :feedback="false" autocomplete="off" :disabled="busy || !server.managed" /></label>
         <div v-if="server.managed" class="uuid-actions">
           <Button class="icon-button" type="button" aria-label="Сделать головным" title="Сделать головным" :disabled="busy || dirty(server)" @click="transfer(server)"><Crown :size="16" /></Button>
           <Button class="secondary user-delete" type="button" :disabled="busy" @click="remove(server)">Удалить</Button>
+          <Button v-if="dirty(server)" class="icon-button" type="button" aria-label="Отменить правки" title="Отменить правки" :disabled="busy" @click="discard(server)"><Undo2 :size="16" /></Button>
           <Button type="submit" v-if="dirty(server)" class="primary" :disabled="busy"><Save :size="16" /> Сохранить</Button>
         </div>
       </form>

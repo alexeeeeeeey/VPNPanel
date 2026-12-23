@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
+import { useFileDialog, useIntervalFn } from '@vueuse/core'
+import { useConfirmation } from './confirm'
+import FormDialog from './FormDialog.vue'
 import { ChevronRight, Download, Pin, RefreshCw } from 'lucide-vue-next'
 import Button from 'primevue/button'
 import { api } from './api'
@@ -12,36 +15,35 @@ const info = ref<Info>()
 const notify = useNotify()
 const busy = ref(false)
 const date = (stamp: number) => new Date(stamp * 1000).toLocaleString('ru-RU')
-const picker = ref<HTMLInputElement>()
+const ask = useConfirmation()
+const warning = ref('')
+const picker = useFileDialog({ multiple: false, reset: true })
 let action: 'key' | 'pin' | 'restore'
 function choose(kind: typeof action) {
-  if (!picker.value) return
   action = kind
-  picker.value.accept = { key: '.public', pin: '.pin', restore: '.vpn' }[kind]
-  picker.value.click()
+  picker.open({ accept: { key: '.public', pin: '.pin', restore: '.vpn' }[kind] })
 }
 async function refresh() {
   try { info.value = await api<Info>('/recovery') }
   catch { notify('Не удалось получить список резервных копий', true) }
 }
-async function upload() {
-  const file = picker.value?.files?.[0]
-  if (!file || !picker.value) return
-  picker.value.value = ''
+picker.onChange(async files => {
+  const file = files?.[0]
+  if (!file) return
   busy.value = true
   try {
     if (action === 'restore') {
       if (!file.name.endsWith('.vpn') || file.size > 8 * 1024 ** 2) throw new Error('Выберите пакет restore.vpn до 8 МиБ')
       const magic = 'VPNPANEL-RESTORE-1\n'
       if (await file.slice(0, magic.length).text() !== magic) throw new Error('Выберите пакет restore.vpn, подготовленный командой recovery prepare')
-      if (!confirm('Сделать этот узел головным и заменить пользователей, подключения и настройки данными из пакета?')) return
+      if (!await ask('Сделать этот узел головным и заменить пользователей, подключения и настройки данными из пакета?', 'Восстановить')) return
       const response = await fetch(new URL('api/recovery/restore', document.baseURI), {
         method: 'POST', headers: { 'X-Panel-Request': '1' }, body: file,
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
-      if (result.warning) window.alert(result.warning)
-      window.location.reload()
+      if (result.warning) warning.value = result.warning
+      else reload()
       return
     }
     if (file.size > 8192) throw new Error('Некорректный файл')
@@ -58,13 +60,16 @@ async function upload() {
     await refresh()
   } catch (e) { notify(e instanceof Error ? e.message : 'Ошибка загрузки', true) }
   finally { busy.value = false }
-}
-let timer: ReturnType<typeof setInterval>
-onMounted(() => { void refresh(); timer = setInterval(refresh, 15000) })
-onUnmounted(() => clearInterval(timer))
+})
+function reload() { window.location.reload() }
+useIntervalFn(refresh, 15000, { immediateCallback: true })
 </script>
 
 <template>
+  <FormDialog v-if="warning" title="Управление восстановлено" @close="reload">
+    <p>{{ warning }}</p>
+    <Button class="primary" @click="reload">Обновить панель</Button>
+  </FormDialog>
   <details v-if="info" class="panel user-entry">
     <summary class="server-summary">
       <ChevronRight :size="16" />
@@ -74,7 +79,6 @@ onUnmounted(() => clearInterval(timer))
       <span>{{ info.archives.length }}</span>
     </summary>
     <div class="card dialog-fields user-edit">
-      <input ref="picker" hidden type="file" @change="upload">
       <p v-if="info.issue" role="alert">{{ info.issue }}</p>
       <template v-if="!info.fingerprint">
         <p v-if="writable">Выполните <code>vpnpanel recovery keygen</code> на личном устройстве. Сохраните owner.key офлайн и загрузите только owner.public.</p>

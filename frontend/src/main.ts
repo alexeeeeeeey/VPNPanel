@@ -1,3 +1,5 @@
+import ConfirmationService from 'primevue/confirmationservice'
+import { ru } from 'primelocale/js/ru.js'
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
@@ -25,9 +27,10 @@ document.documentElement.classList.add('app-dark')
 createApp(App)
   .use(PrimeVue, {
     theme: { preset: Aura, options: { darkModeSelector: '.app-dark', cssLayer: { name: 'primevue', order: 'theme, base, primevue, components, utilities' } } },
-    locale: { emptyMessage: 'Нет записей', emptyFilterMessage: 'Нет совпадений', aria: { close: 'Закрыть' } },
+    locale: { ...ru, emptyMessage: 'Нет записей', emptyFilterMessage: 'Нет совпадений', aria: { ...ru.aria, close: 'Закрыть' } },
   })
   .use(ToastService)
+  .use(ConfirmationService)
   .use(router)
   .mount('#app')
 

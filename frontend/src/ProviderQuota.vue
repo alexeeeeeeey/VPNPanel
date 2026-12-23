@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InputNumber from 'primevue/inputnumber'
 import Button from 'primevue/button'
 import ProgressBar from 'primevue/progressbar'
 import Select from 'primevue/select'
@@ -22,8 +23,8 @@ const editing = ref(false)
 const busy = ref(false)
 watch(() => props.quota.error, message => { if (message) notify(message, true) }, { immediate: true })
 const unit = ref(GB)
-const limit = ref(0)
-const used = ref<number | ''>('')
+const limit = ref<number | null>(0)
+const used = ref<number | null>(null)
 const direction = ref<QuotaSettings['direction']>('both')
 const iface = ref('')
 const day = ref(0)
@@ -45,26 +46,26 @@ function edit() {
   const q = props.quota
   unit.value = q.limit_bytes >= TB ? TB : GB
   limit.value = q.limit_bytes / unit.value
-  used.value = ''
+  used.value = null
   iface.value = q.interface
   direction.value = q.direction
   day.value = q.reset_day
   editing.value = true
 }
 function changeUnit(next: number) {
-  limit.value = limit.value * unit.value / next
-  if (used.value !== '') used.value = used.value * unit.value / next
+  if (limit.value != null) limit.value = limit.value * unit.value / next
+  if (used.value != null) used.value = used.value * unit.value / next
   unit.value = next
 }
 async function submit() {
-  if (!props.online || busy.value) return
+  if (!props.online || busy.value || limit.value == null) return
   const settings: QuotaSettings = {
     limit_bytes: Math.round(limit.value * unit.value),
     direction: direction.value,
     interface: iface.value,
     reset_day: day.value,
   }
-  if (used.value !== '') settings.used_bytes = Math.round(used.value * unit.value)
+  if (used.value != null) settings.used_bytes = Math.round(used.value * unit.value)
   busy.value = true
   try {
     await props.save(settings)
@@ -97,14 +98,14 @@ async function submit() {
       <form class="dialog-fields" @submit.prevent="submit">
         <div class="adjust">
           <label>Лимит (0 без лимита)
-            <input v-model.number="limit" type="number" step="any" min="0" :max="Number.MAX_SAFE_INTEGER / unit" required :disabled="busy || !online">
+            <InputNumber v-model="limit" locale="ru-RU" :use-grouping="false" :max-fraction-digits="12" :min="0" :max="Number.MAX_SAFE_INTEGER / unit" required :disabled="busy || !online" />
           </label>
           <Select :model-value="unit" aria-label="Единицы трафика" :disabled="busy || !online" :options="units"
             option-label="label" option-value="value" @update:model-value="changeUnit" checkmark />
         </div>
         <div class="adjust">
           <label>Расход, {{ unit === TB ? 'ТБ' : 'ГБ' }}
-            <input v-model.number="used" type="number" step="any" min="0" :max="Number.MAX_SAFE_INTEGER / unit" :placeholder="'Не менять (' + volume(quota.used_bytes) + ')'" :disabled="busy || !online">
+            <InputNumber v-model="used" locale="ru-RU" :use-grouping="false" :max-fraction-digits="12" :min="0" :max="Number.MAX_SAFE_INTEGER / unit" :placeholder="'Не менять (' + volume(quota.used_bytes) + ')'" :disabled="busy || !online" />
           </label>
           <Button type="button" class="icon-button" aria-label="Обнулить расход при сохранении" title="Обнулить расход при сохранении" :disabled="busy || !online" @click="used = 0"><RotateCcw :size="16" /></Button>
         </div>

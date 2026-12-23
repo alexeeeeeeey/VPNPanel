@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import InputNumber from 'primevue/inputnumber'
+import { api } from './api'
+import { useDraft } from './drafts'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import ToggleSwitch from 'primevue/toggleswitch'
 import Select from 'primevue/select'
 import { useNotify } from './notices'
 import { computed, onMounted, ref } from 'vue'
-import { Copy, Save } from 'lucide-vue-next'
+import { Copy, Save, Undo2 } from 'lucide-vue-next'
 
 const notify = useNotify()
 
@@ -15,6 +18,8 @@ const props = defineProps<{
 
 const form = ref({ enabled: false, ip: '127.0.0.1', port: 9090, path: '/sub', public_url: '', title: '', description: '', support: '', website: '', interval: 0 })
 const saved = ref<typeof form.value>()
+const dirty = computed(() => !!saved.value && JSON.stringify(form.value) !== JSON.stringify(saved.value))
+useDraft(() => dirty.value)
 const running = ref(false)
 const busy = ref(false)
 const user = ref('')
@@ -29,19 +34,11 @@ const link = computed(() => {
 })
 
 async function sync(save = false) {
+  if (busy.value) return
   busy.value = true
   try {
-    if (save) {
-      const result = await fetch(new URL('api/subscription', document.baseURI), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-Panel-Request': '1' },
-        body: JSON.stringify(form.value),
-      })
-      if (!result.ok) throw new Error((await result.json()).error)
-    }
-    const result = await fetch(new URL('api/subscription', document.baseURI))
-    if (!result.ok) throw new Error('Не удалось загрузить настройки')
-    const state = await result.json()
+    if (save) await api('/subscription', 'PUT', form.value)
+    const state = await api<{ settings: typeof form.value; running: boolean; error?: string }>('/subscription')
     form.value = { ...state.settings }
     saved.value = state.settings
     running.value = state.running
@@ -68,23 +65,28 @@ onMounted(() => sync())
 <template>
   <section class="panel card subscriptions">
   <form @submit.prevent="sync(true)">
-    <section class="subscription-fields">
+    <section class="subscription-fields" :inert="busy">
       <div class="section-header"><h2>Выдача</h2><span class="status-pill" :class="{ running }"><i />{{ running ? 'Работает' : 'Остановлена' }}</span></div>
       <label class="subscription-toggle"><ToggleSwitch v-model="form.enabled" aria-label="Включить выдачу" /> Включить выдачу</label>
       <label>IP прослушивания<InputText v-model.trim="form.ip" required placeholder="127.0.0.1" /></label>
-      <label>Порт<input v-model.number="form.port" type="number" min="1" max="65535" required></label>
+      <label>Порт<InputNumber v-model="form.port" :min="1" :max="65535" :use-grouping="false" required /></label>
       <label>Путь<InputText v-model.trim="form.path" required placeholder="/sub" /></label>
       <label>Публичный URL<InputText v-model.trim="form.public_url" type="url" placeholder="https://vpn.example.com/sub" /></label>
     </section>
-    <section class="subscription-fields">
+    <section class="subscription-fields" :inert="busy">
       <h2>Профиль Happ</h2>
       <label>Название<InputText v-model.trim="form.title" maxlength="25" /></label>
       <label>Описание<InputText v-model.trim="form.description" maxlength="200" /></label>
       <label>Ссылка поддержки<InputText v-model.trim="form.support" type="url" placeholder="https://t.me/…" /></label>
       <label>Сайт профиля<InputText v-model.trim="form.website" type="url" /></label>
-      <label>Интервал обновления, ч<input v-model.number="form.interval" type="number" min="0" max="8760" required></label>
+      <label>Интервал обновления, ч<InputNumber v-model="form.interval" :min="0" :max="8760" :use-grouping="false" required /></label>
     </section>
-    <div><Button class="primary" type="submit" :disabled="busy"><Save :size="16" /> Сохранить</Button></div>
+    <div class="editor-actions">
+      <Button v-if="!saved && !busy" type="button" class="secondary" @click="sync()">Повторить загрузку</Button>
+      <Button v-if="dirty && saved" type="button" class="icon-button" title="Отменить правки" aria-label="Отменить правки"
+        :disabled="busy" @click="form = { ...saved }"><Undo2 :size="16" /></Button>
+      <Button class="primary" type="submit" :disabled="busy || !saved"><Save :size="16" /> Сохранить</Button>
+    </div>
   </form>
   <section v-if="running" class="subscription-fields subscription-link">
     <h2>Ссылка пользователя</h2>
