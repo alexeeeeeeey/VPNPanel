@@ -9,50 +9,63 @@ export const builtinHints = {
   },
 }
 
+export const geoBase = 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download'
+
 export function statsConfig(address: string) {
   return {
-    stats: {},
     api: { tag: 'api', listen: address || '127.0.0.1:10085', services: ['StatsService'] },
+    stats: {},
     policy: { levels: { '0': { statsUserUplink: true, statsUserDownlink: true, statsUserOnline: true } } },
   }
 }
 
 const stream = { network: 'tcp', security: 'reality' }
 const flow = 'xtls-rprx-vision'
-const sniffing = { enabled: true, destOverride: ['http', 'tls', 'quic'], routeOnly: true }
-const direct = { protocol: 'freedom', tag: 'direct' }
+const sniffing = { enabled: true, destOverride: ['http', 'tls'], routeOnly: true }
+const direct = { tag: 'direct', protocol: 'freedom' }
+const block = { tag: 'block', protocol: 'blackhole' }
+const log = { loglevel: 'warning' }
+const port = 443
+const domain = 'SNI_DOMAIN'
+const shortId = 'SHORT_ID'
 
 function serverConfig(address: string) {
   return {
-    log: { access: 'none', loglevel: 'warning' },
+    log: { ...log, access: 'none' },
     ...statsConfig(address),
-    inbounds: [{
-      tag: 'main', listen: '0.0.0.0', port: 443, protocol: 'vless',
-      settings: { clients: '&CLIENTS_MAIN', decryption: 'none', flow },
-      streamSettings: {
-        ...stream,
-        realitySettings: {
-          target: '127.0.0.1:9443', serverNames: ['example.com'],
-          privateKey: '', shortIds: [''],
+    inbounds: [
+      {
+        tag: 'main-in', listen: 'INBOUND_IP', port, protocol: 'vless',
+        settings: { decryption: 'none', flow, clients: '&CLIENTS_MAIN' },
+        streamSettings: {
+          ...stream,
+          realitySettings: {
+            target: '127.0.0.1:9443',
+            serverNames: [domain],
+            privateKey: 'PRIVATE_KEY',
+            shortIds: [shortId],
+          },
         },
+        sniffing,
       },
-      sniffing,
-    }],
-    outbounds: [direct, { tag: 'blocked', protocol: 'blackhole' }],
+    ],
+    outbounds: [{ ...direct, sendThrough: 'OUTBOUND_IP' }, block],
     routing: {
       domainStrategy: 'AsIs',
       rules: [
-        { type: 'field', ip: ['geoip:private'], outboundTag: 'blocked' },
-        { type: 'field', protocol: ['bittorrent'], outboundTag: 'blocked' },
+        { type: 'field', ip: ['geoip:private'], outboundTag: block.tag },
+        { type: 'field', protocol: ['bittorrent'], outboundTag: block.tag },
+        { type: 'field', network: 'tcp,udp', outboundTag: direct.tag },
       ],
     },
   }
 }
 
 const clientConfig = {
-  remarks: 'example.com',
+  remarks: 'PROFILE_NAME',
+  log,
   inbounds: [{
-    tag: 'mixed', listen: '127.0.0.1', port: 10808, protocol: 'socks',
+    tag: 'socks-in', listen: '127.0.0.1', port: 10808, protocol: 'socks',
     settings: { auth: 'noauth', udp: true },
     sniffing,
   }],
@@ -61,34 +74,22 @@ const clientConfig = {
       tag: 'proxy', protocol: 'vless',
       settings: {
         vnext: [{
-          address: 'example.com', port: 443,
+          address: 'SERVER_ADDRESS', port,
           users: [{ id: '&UUID', encryption: 'none', flow }],
         }],
       },
       streamSettings: {
         ...stream,
-        realitySettings: {
-          fingerprint: 'chrome', serverName: 'example.com',
-          publicKey: '', shortId: '',
-        },
+        realitySettings: { fingerprint: 'chrome', serverName: domain, publicKey: 'PUBLIC_KEY', shortId },
       },
     },
     direct,
-    { tag: 'block', protocol: 'blackhole', settings: { response: { type: 'http' } } },
   ],
   routing: {
     domainStrategy: 'AsIs',
     rules: [
-      {
-        type: 'field',
-        domain: [
-          'domain:ru', 'domain:xn--p1ai', 'domain:su', 'domain:2gis.com', 'domain:vk.com',
-          'domain:vkuseraudio.net', 'domain:vkuser.net', 'domain:yastatic.net', 'domain:yandex.net',
-          'domain:wildberries.net', 'domain:wb.ru', 'geosite:category-ru', 'domain:ozonusercontent.com',
-        ],
-        outboundTag: 'direct',
-      },
-      { type: 'field', ip: ['geoip:ru'], outboundTag: 'direct' },
+      { type: 'field', domain: ['domain:ru', 'domain:xn--p1ai', 'domain:su', 'geosite:category-ru'], outboundTag: direct.tag },
+      { type: 'field', ip: ['geoip:private', 'geoip:ru'], outboundTag: direct.tag },
       { type: 'field', network: 'tcp,udp', outboundTag: 'proxy' },
     ],
   },

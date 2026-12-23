@@ -20,7 +20,7 @@ async function copyStats() {
   <section class="panel card config-hints">
     <details>
       <summary>Статистика Xray API</summary>
-      <p>Объедините эти поля с корнем конфига. Оставьте email клиентов из встроенных переменных для учёта трафика и IP.</p>
+      <p>Добавьте api, stats и policy в корень конфига. Для статистики достаточно api.listen на локальном адресе.</p>
       <p v-if="!address">Для сбора запустите панель с <b>-xray-api 127.0.0.1:10085</b>.</p>
       <pre>{{ stats }}</pre>
       <Button class="secondary" @click="copyStats"><Copy :size="16" />Копировать JSON</Button>

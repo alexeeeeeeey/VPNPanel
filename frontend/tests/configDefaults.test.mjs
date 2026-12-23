@@ -8,12 +8,12 @@ test('SelfSNI defaults pair the public VLESS endpoint and keep the API on the se
   const inbound = server.inbounds[0]
   const outbound = client.outbounds[0]
   const peer = outbound.settings.vnext[0]
-  assert.equal(inbound.listen, '0.0.0.0')
+  assert.equal(inbound.listen, 'INBOUND_IP')
   assert.equal(inbound.streamSettings.network, 'tcp')
   assert.equal(outbound.streamSettings.network, 'tcp')
-  assert.equal(peer.address, 'example.com')
+  assert.equal(peer.address, 'SERVER_ADDRESS')
   assert.deepEqual(JSON.stringify(client).match(/[&$][A-Z][A-Z0-9_]*/g), ['&UUID'])
-  assert.equal(outbound.streamSettings.realitySettings.publicKey, '')
+  assert.equal(outbound.streamSettings.realitySettings.publicKey, 'PUBLIC_KEY')
   assert.equal(peer.port, inbound.port)
   assert.equal(peer.users[0].id, '&UUID')
   assert.equal(inbound.settings.clients, '&CLIENTS_MAIN')
@@ -22,6 +22,13 @@ test('SelfSNI defaults pair the public VLESS endpoint and keep the API on the se
   assert.equal(outbound.streamSettings.realitySettings.shortId, inbound.streamSettings.realitySettings.shortIds[0])
   assert.doesNotMatch(JSON.stringify(client), /PRIVATE_KEY/)
   assert.equal(server.api.listen, '127.0.0.1:23456')
+  assert.equal(server.inbounds.length, 1)
+  assert.equal(server.outbounds.find(item => item.tag === 'direct').sendThrough, 'OUTBOUND_IP')
+  assert.equal(server.routing.rules.at(-1).outboundTag, 'direct')
+  assert.doesNotMatch(JSON.stringify(client), /INBOUND_IP|OUTBOUND_IP|sendThrough/)
+  assert.equal(inbound.streamSettings.realitySettings.privateKey, 'PRIVATE_KEY')
+  assert.equal(outbound.streamSettings.realitySettings.serverName, 'SNI_DOMAIN')
+  assert.equal(outbound.streamSettings.realitySettings.shortId, 'SHORT_ID')
   assert.ok(server.api.services.includes('StatsService'))
   assert.ok(server.policy.levels[0].statsUserOnline)
   assert.ok(server.policy.levels[0].statsUserUplink)
@@ -44,7 +51,7 @@ test('Vision matches on both sides and server restrictions precede direct forwar
 
 test('client keeps SOCKS local and sends unmatched traffic through VLESS', () => {
   const client = JSON.parse(defaultConfig('client', ''))
-  assert.equal(client.remarks, 'example.com')
+  assert.equal(client.remarks, 'PROFILE_NAME')
   assert.equal(client.inbounds.length, 1)
   const [socks] = client.inbounds
   assert.equal(socks.listen, '127.0.0.1')
@@ -55,8 +62,17 @@ test('client keeps SOCKS local and sends unmatched traffic through VLESS', () =>
   const [domains, ips, fallback] = client.routing.rules
   assert.ok(domains.domain.includes('geosite:category-ru'))
   assert.equal(domains.outboundTag, 'direct')
-  assert.deepEqual(ips.ip, ['geoip:ru'])
+  assert.deepEqual(ips.ip, ['geoip:private', 'geoip:ru'])
   assert.equal(ips.outboundTag, 'direct')
   assert.equal(fallback.network, 'tcp,udp')
   assert.equal(fallback.outboundTag, client.outbounds.find(out => out.protocol === 'vless').tag)
+})
+
+test('StatsService uses api.listen without a separate inbound or routing rule', () => {
+  for (const address of ['', '[::1]:2345']) {
+    const server = JSON.parse(defaultConfig('server', address))
+    assert.equal(server.api.listen, address || '127.0.0.1:10085')
+    assert.ok(server.inbounds.every(item => item.protocol === 'vless'))
+    assert.ok(server.routing.rules.every(rule => rule.outboundTag !== server.api.tag))
+  }
 })
