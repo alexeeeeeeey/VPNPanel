@@ -2,78 +2,25 @@ package config
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
-const statsFragment = `"stats": {},
-"api": {"listen": "127.0.0.1:10085", "services": ["StatsService"]},
-"policy": {"levels": {"0": {"statsUserUplink": true, "statsUserDownlink": true, "statsUserOnline": true}}}`
-
-func TestRawObjectFieldsAreValidatedAfterSubstitution(t *testing.T) {
-	raw := `{"inbounds":[{"clients":$CLIENTS_MAIN}],$XRAY_STATS}`
-	if _, err := Requirements(raw); err != nil {
-		t.Fatal("raw fragment rejected before substitution:", err)
-	}
-	missing, err := Missing(raw, nil)
-	if err != nil || len(missing) != 1 || missing[0] != "XRAY_STATS" {
-		t.Fatalf("wrong requirements: %v %v", missing, err)
-	}
-	users := []User{{ID: "user", UUID: "main", Enabled: true}}
-	out, err := RenderLegacy(raw, users, map[string]any{"XRAY_STATS": statsFragment})
+func TestClientMarkersOnlyReplaceWholeValues(t *testing.T) {
+	user := User{Enabled: true, UUID: "main", LimitedUUID: "limited"}
+	out, err := RenderClient(`{"main":"&UUID","limited":"&UUID_LIMITED","literal":"https://host/?a=$PORT&UUID"}`, user)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var result struct {
-		Stats map[string]any
-		API   struct {
-			Listen   string
-			Services []string
-		}
-		Policy   struct{ Levels map[string]map[string]bool }
-		Inbounds []struct{ Clients []struct{ ID string } }
-	}
-	if err := json.Unmarshal(out, &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.Stats == nil || result.API.Listen != "127.0.0.1:10085" || len(result.API.Services) != 1 ||
-		!result.Policy.Levels["0"]["statsUserUplink"] || result.Inbounds[0].Clients[0].ID != "main" {
-		t.Fatalf("fragment or generated users lost: %s", out)
+	var got map[string]string
+	if err = json.Unmarshal(out, &got); err != nil || got["main"] != "main" || got["limited"] != "limited" || got["literal"] != "https://host/?a=$PORT&UUID" {
+		t.Fatalf("unexpected client config %s: %v", out, err)
 	}
 }
 
-func TestRawFragmentsRejectInvalidFinalJSONAndDuplicatePolicy(t *testing.T) {
-	for _, tc := range []struct{ raw, fragment string }{
-		{`{"inbounds":[],$EXTRA}`, `"stats": {},`},
-		{`{"inbounds":[],$EXTRA}`, `not-json`},
-		{`{"inbounds":[],$EXTRA}`, `"api": {`},
-		{`{"policy":{"system":{"statsInboundUplink":true}},$EXTRA}`, statsFragment},
-	} {
-		if _, err := RenderLegacy(tc.raw, nil, map[string]any{"EXTRA": tc.fragment}); err == nil {
-			t.Fatalf("invalid or conflicting fragment accepted: %s", tc.fragment)
+func TestRejectRawFragmentsAndDuplicateKeys(t *testing.T) {
+	for _, raw := range []string{`{"a":1,$EXTRA}`, `{"policy":{"x":1,"x":2}}`, `{"clients":"&HOST"}`} {
+		if _, err := Render(raw, nil); err == nil {
+			t.Errorf("accepted %s", raw)
 		}
-	}
-	_, err := RenderLegacy(`{"policy":{"foo":"bar"},$EXTRA}`, nil, map[string]any{"EXTRA": statsFragment})
-	if err == nil || !strings.Contains(err.Error(), `"policy"`) {
-		t.Fatalf("policy conflict not explained: %v", err)
-	}
-}
-
-func TestRawArrayFragmentAndLegacyTypedMarkers(t *testing.T) {
-	raw := `{"routes":[$ROUTES],"host":"&HOST"}`
-	missing, err := Missing(raw, map[string]any{"ROUTES": `{"tag":"a"},{"tag":"b"}`})
-	if err != nil || len(missing) != 1 || missing[0] != "HOST" {
-		t.Fatalf("legacy marker lost: %v %v", missing, err)
-	}
-	out, err := RenderLegacy(raw, nil, map[string]any{"ROUTES": `{"tag":"a"},{"tag":"b"}`, "HOST": "vpn.example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result struct {
-		Routes []map[string]string
-		Host   string
-	}
-	if json.Unmarshal(out, &result) != nil || len(result.Routes) != 2 || result.Host != "vpn.example.com" {
-		t.Fatalf("incorrect array fragment: %s", out)
 	}
 }

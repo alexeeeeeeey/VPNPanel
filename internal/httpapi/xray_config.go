@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"vpnpanel/internal/assignment"
 	"vpnpanel/internal/config"
 	"vpnpanel/internal/httpx"
 	"vpnpanel/internal/store"
@@ -23,18 +22,7 @@ func mountXrayConfig(r chi.Router, s *store.Store, apiAddress string) {
 			httpx.Fail(w, 500, "Не удалось загрузить конфиг Xray")
 			return
 		}
-		legacy := false
-		if current.Body != "" {
-			values, err := assignment.LegacyVariables(req.Context(), s, current.Body)
-			if err != nil {
-				httpx.Fail(w, 500, "Не удалось прочитать параметры старого конфига")
-				return
-			}
-			expanded := config.InlineLegacyVariables(current.Body, values)
-			legacy = expanded != current.Body
-			current.Body = expanded
-		}
-		httpx.Write(w, 200, map[string]any{"body": current.Body, "api_address": apiAddress, "legacy": legacy})
+		httpx.Write(w, 200, map[string]any{"body": current.Body, "api_address": apiAddress})
 	})
 	r.Put("/xray-config", func(w http.ResponseWriter, req *http.Request) {
 		var input source

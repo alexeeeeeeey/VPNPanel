@@ -9,7 +9,7 @@ defineProps<{ kind: 'server' | 'client' }>()
     <details>
       <summary>Встроенные переменные</summary>
       <p v-for="(hint, marker) in builtinHints[kind]" :key="marker"><code>"{{ marker }}"</code>{{ hint }}</p>
-      <p v-if="kind === 'client'">Вставьте метку в поле <b>id</b>. В строках также работают $UUID, $UUID_LIMITED, $USER_UUID и $USER_UUID_LIMITED.</p>
+      <p v-if="kind === 'client'">Вставьте метку в поле <b>id</b>.</p>
     </details>
   </section>
 </template>

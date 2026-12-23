@@ -36,7 +36,6 @@ watch(() => props.users, users => {
 watch([body, user], () => { output.value = '' })
 watch(() => props.runtimeError, message => { if (message) notify(message, true) }, { immediate: true })
 const address = ref('')
-const legacy = ref(false)
 function load(item?: Template) {
   if (dirty.value && !window.confirm('Отбросить изменения конфига?')) return
   openTemplate(item)
@@ -66,9 +65,8 @@ async function run(task: () => Promise<void>) {
 function init() {
   if (props.client) return load(clients.value[0])
   return run(async () => {
-    const current = await api<{ body: string; api_address: string; legacy?: boolean }>('/xray-config', 'GET', undefined, props.node)
+    const current = await api<{ body: string; api_address: string }>('/xray-config', 'GET', undefined, props.node)
     address.value = current.api_address ?? ''
-    legacy.value = !!current.legacy
     load(current.body ? { id: 'xray', name: '', kind, body: current.body } : undefined)
   })
 }
@@ -85,7 +83,6 @@ function save() {
       const source = body.value
       await api('/xray-config', 'PUT', { body: source }, props.node)
       saved.value = { id: 'xray', name: '', kind, body: source }
-      legacy.value = false
       notify('Конфиг Xray сохранён на сервере')
     }
   })
@@ -183,7 +180,7 @@ function importConfig(event: Event) {
           <span v-else class="subtle">{{ dirty ? 'Есть изменения' : '' }}</span>
           <div class="editor-actions">
             <Button class="secondary" :disabled="busy || (client && !user)" @click="render"><Braces :size="16" />Собрать</Button>
-            <Button class="primary" :disabled="busy || (!dirty && !!saved?.id && !legacy) || (client && !name.trim())" @click="save">
+            <Button class="primary" :disabled="busy || (!dirty && !!saved?.id) || (client && !name.trim())" @click="save">
               <Save :size="16" />{{ client ? 'Сохранить' : 'Сохранить и применить' }}
             </Button>
           </div>

@@ -5,110 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
-
-var customMarker = regexp.MustCompile(`^\$[A-Z][A-Z0-9_]{0,63}$`)
-var jsonString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
-var textMarker = regexp.MustCompile(`\$[A-Z][A-Z0-9_]*`)
-var legacyToken = regexp.MustCompile(jsonString.String() + "|" + textMarker.String())
-
-// InlineLegacyVariables keeps built-in client lists intact when opening an old server config.
-func InlineLegacyVariables(raw string, values map[string]any) string {
-	substitute := func(marker string) string {
-		value, ok := values[marker[1:]]
-		if !ok || value == nil || value == "" || SystemVariable(marker[1:]) {
-			return marker
-		}
-		if text, ok := value.(string); ok {
-			return text
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return marker
-		}
-		return string(encoded)
-	}
-	return legacyToken.ReplaceAllStringFunc(raw, func(token string) string {
-		if token[0] == '$' {
-			return substitute(token)
-		}
-		var value string
-		if json.Unmarshal([]byte(token), &value) != nil {
-			return token
-		}
-		if strings.HasPrefix(value, "&") && !SystemVariable(value[1:]) {
-			if replacement, ok := values[value[1:]]; ok && replacement != nil && replacement != "" {
-				if encoded, err := json.Marshal(replacement); err == nil {
-					return string(encoded)
-				}
-			}
-		}
-		expanded := textMarker.ReplaceAllStringFunc(value, substitute)
-		if expanded != value {
-			encoded, _ := json.Marshal(expanded)
-			return string(encoded)
-		}
-		return token
-	})
-}
-
-func SystemVariable(name string) bool {
-	switch name {
-	case "CLIENTS_MAIN", "CLIENTS_LIMITED", "UUID", "UUID_LIMITED", "USER_UUID", "USER_UUID_LIMITED":
-		return true
-	}
-	return false
-}
-
-// Requirements scans markers without parsing a template that may contain raw JSON fragments.
-func Requirements(raw string) ([]string, error) {
-	if !textMarker.MatchString(raw) {
-		if _, err := Decode(raw); err != nil {
-			return nil, err
-		}
-	}
-	found := map[string]bool{}
-	for _, token := range textMarker.FindAllString(raw, -1) {
-		if len(token) > 65 {
-			return nil, fmt.Errorf("слишком длинная метка %s", token)
-		}
-		if !SystemVariable(token[1:]) {
-			found[token[1:]] = true
-		}
-	}
-	for _, literal := range jsonString.FindAllString(raw, -1) {
-		var value string
-		if json.Unmarshal([]byte(literal), &value) == nil && strings.HasPrefix(value, "&") &&
-			customMarker.MatchString("$"+value[1:]) && !SystemVariable(value[1:]) {
-			found[value[1:]] = true
-		}
-	}
-	result := []string{}
-	for name := range found {
-		result = append(result, name)
-	}
-	sort.Strings(result)
-	return result, nil
-}
-
-func Missing(raw string, values map[string]any) ([]string, error) {
-	names, err := Requirements(raw)
-	if err != nil {
-		return nil, err
-	}
-	missing := []string{}
-	for _, name := range names {
-		value, ok := values[name]
-		if !ok || value == nil || value == "" {
-			missing = append(missing, name)
-		}
-	}
-	return missing, nil
-}
 
 type User struct {
 	ID                     string `json:"id"`
@@ -196,34 +95,17 @@ func decodeValue(d *json.Decoder) (any, error) {
 	}
 }
 
-func Render(raw string, users []User) ([]byte, error) {
-	return render(raw, users, nil)
-}
-
 func RenderClient(raw string, user User) ([]byte, error) {
 	if !user.Active(time.Now()) {
 		return nil, fmt.Errorf("выберите активного пользователя")
 	}
 	return substituteMarkers(raw, map[string]any{
 		"&UUID": user.UUID, "&UUID_LIMITED": user.LimitedUUID,
-		"$UUID": user.UUID, "$UUID_LIMITED": user.LimitedUUID,
-		"$USER_UUID": user.UUID, "$USER_UUID_LIMITED": user.LimitedUUID,
 	})
 }
 
-func RenderLegacy(raw string, users []User, custom map[string]any) ([]byte, error) {
-	return render(raw, users, custom)
-}
-
-func render(raw string, users []User, custom map[string]any) ([]byte, error) {
-	vars := map[string]any{}
+func Render(raw string, users []User) ([]byte, error) {
 	now := time.Now()
-	for name, value := range custom {
-		vars["&"+name] = value
-		if value != nil && value != "" {
-			vars["$"+name] = value
-		}
-	}
 	main, limited := []any{}, []any{}
 	for _, u := range users {
 		if !u.Active(now) {
@@ -234,32 +116,10 @@ func render(raw string, users []User, custom map[string]any) ([]byte, error) {
 			limited = append(limited, map[string]any{"id": u.LimitedUUID, "email": u.ID + ".limited"})
 		}
 	}
-	vars["&CLIENTS_MAIN"], vars["&CLIENTS_LIMITED"] = main, limited
-	vars["$CLIENTS_MAIN"], vars["$CLIENTS_LIMITED"] = main, limited
-	return substituteMarkers(raw, vars)
+	return substituteMarkers(raw, map[string]any{"&CLIENTS_MAIN": main, "&CLIENTS_LIMITED": limited})
 }
 
 func substituteMarkers(raw string, vars map[string]any) ([]byte, error) {
-	var substitutionError error
-	raw = textMarker.ReplaceAllStringFunc(raw, func(token string) string {
-		value, ok := vars[token]
-		if !ok || value == nil || value == "" {
-			substitutionError = fmt.Errorf("не заполнена переменная %s", token)
-			return token
-		}
-		if text, ok := value.(string); ok {
-			return text
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			substitutionError = err
-			return token
-		}
-		return string(encoded)
-	})
-	if substitutionError != nil {
-		return nil, substitutionError
-	}
 	root, err := Decode(raw)
 	if err != nil {
 		return nil, err

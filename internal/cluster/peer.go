@@ -47,5 +47,5 @@ func (p Peer) Validate() (*url.URL, error) {
 func Operation(method, endpoint string) bool {
 	return (method == http.MethodGet && slices.Contains([]string{"status", "state", "update", "update-status", "assignment", "xray-config", "runtime", "logs", "provider-quota"}, endpoint)) ||
 		(method == http.MethodPost && slices.Contains([]string{"templates", "render", "sync", "update"}, endpoint)) ||
-		(method == http.MethodPut && slices.Contains([]string{"variables", "assignment", "xray-config", "runtime", "provider-quota"}, endpoint))
+		(method == http.MethodPut && slices.Contains([]string{"assignment", "xray-config", "runtime", "provider-quota"}, endpoint))
 }

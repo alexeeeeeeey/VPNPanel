@@ -18,11 +18,10 @@ import (
 )
 
 type Status struct {
-	Enabled    bool     `json:"enabled"`
-	State      string   `json:"state"`
-	Error      string   `json:"error,omitempty"`
-	TemplateID string   `json:"template_id"`
-	Missing    []string `json:"missing"`
+	Enabled    bool   `json:"enabled"`
+	State      string `json:"state"`
+	Error      string `json:"error,omitempty"`
+	TemplateID string `json:"template_id"`
 }
 type Runtime struct {
 	mu      sync.Mutex
@@ -39,7 +38,7 @@ func (runtime *Runtime) Status() Status {
 }
 
 func NewRuntime(db *sql.DB) (*Runtime, error) {
-	r := &Runtime{db: db, changed: make(chan struct{}, 1), status: Status{State: "not_configured", Missing: []string{}}}
+	r := &Runtime{db: db, changed: make(chan struct{}, 1), status: Status{State: "not_configured"}}
 	if err := db.QueryRow("SELECT enabled FROM xray_control WHERE id=1").Scan(&r.status.Enabled); err != nil {
 		return nil, err
 	}
@@ -87,7 +86,7 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 	defer ticker.Stop()
 	for {
 		state, body := assignment.ActiveConfig(ctx, s)
-		status := Status{State: "unassigned", TemplateID: state.TemplateID, Missing: state.Missing, Error: state.Error}
+		status := Status{State: "unassigned", TemplateID: state.TemplateID, Error: state.Error}
 		if process != nil {
 			select {
 			case err := <-exited:
@@ -196,7 +195,7 @@ func validateXray(ctx context.Context, binary, dir string, body []byte) (string,
 	defer cancel()
 	if output, err := exec.CommandContext(validation, binary, "run", "-test", "-config", path).CombinedOutput(); err != nil {
 		os.Remove(path)
-		return "", fmt.Errorf("Проверка Xray: %s (%w)", string(output), err)
+		return "", fmt.Errorf("проверка Xray: %s (%w)", string(output), err)
 	}
 	return path, nil
 }

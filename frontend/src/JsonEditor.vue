@@ -9,16 +9,12 @@ import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark'
 
 const props = defineProps<{ kind: 'server' | 'client' }>()
 function completeVariable(context: CompletionContext) {
-  const match = context.matchBefore(/[$&][A-Za-z0-9_]*/)
+  const match = context.matchBefore(/&[A-Za-z0-9_]*/)
   if (!match && !context.explicit) return null
-  const prefix = match?.text[0] ?? '&'
   const options = Object.entries(builtinHints[props.kind]).map(([token, info]) => ({
-    label: prefix + token.slice(1), type: 'variable', info,
+    label: token, type: 'variable', info,
   }))
-  if (prefix === '$' && props.kind === 'client') {
-    options.push(...options.map(option => ({ ...option, label: option.label.replace('$', '$USER_') })))
-  }
-  return { from: match?.from ?? context.pos, options, validFor: /[$&][A-Z0-9_]*/ }
+  return { from: match?.from ?? context.pos, options, validFor: /&[A-Z0-9_]*/ }
 }
 const value = defineModel<string>({ required: true })
 const extensions = [

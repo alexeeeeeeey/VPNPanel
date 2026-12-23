@@ -75,9 +75,6 @@ CREATE TABLE IF NOT EXISTS subscription_settings (
 CREATE TABLE IF NOT EXISTS panel_nodes (
  id TEXT PRIMARY KEY, url TEXT NOT NULL, api_key TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS panel_variables (
- id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS node_config (
  id INTEGER PRIMARY KEY CHECK(id=1), template_id TEXT NOT NULL
 );
