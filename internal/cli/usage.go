@@ -4,7 +4,7 @@ import "regexp"
 
 const DefaultAuthFile = "/etc/vpnpanel/access/cli.headers"
 
-const Usage = `Usage: vpnpanelctl -host SSH_ALIAS [-port 8090] [-base-path /panel] [-auth-file ` + DefaultAuthFile + `] COMMAND
+const Usage = `usage: vpnpanelctl -host SSH_ALIAS [-port 8090] [-base-path /panel] [-auth-file ` + DefaultAuthFile + `] COMMAND
 
   state
   user-add NAME
@@ -13,7 +13,7 @@ const Usage = `Usage: vpnpanelctl -host SSH_ALIAS [-port 8090] [-base-path /pane
   template-save client|server NAME FILE [ID]
   render client|server FILE [USER_ID]
 
-FILE can be - to read a template from stdin. Responses are JSON.`
+FILE can be - to read a template from stdin. Responses are JSON`
 
 var userID = regexp.MustCompile(`^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$`)
 var basePath = regexp.MustCompile(`^(/[a-zA-Z0-9_-]+)*$`)

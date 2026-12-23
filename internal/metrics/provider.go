@@ -190,7 +190,7 @@ func (m *ProviderMeter) sample(ctx context.Context, active []net.Interface) map[
 	return counters
 }
 
-var ErrInvalidQuota = errors.New("Некорректные параметры лимита провайдера")
+var ErrInvalidQuota = errors.New("некорректные параметры лимита провайдера")
 
 func (m *ProviderMeter) Configure(ctx context.Context, settings ProviderSettings, used *int64) (ProviderStatus, error) {
 	if settings.Limit < 0 || used != nil && *used < 0 || settings.ResetDay < 0 || settings.ResetDay > 31 || !slices.Contains([]string{"rx", "tx", "both"}, settings.Direction) {

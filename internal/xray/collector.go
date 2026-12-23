@@ -50,7 +50,7 @@ func xrayJSON(ctx context.Context, binary, address, command string, args ...stri
 	argv := append([]string{"api", command, "--server=" + address, "-json"}, args...)
 	output, err := exec.CommandContext(query, binary, argv...).Output()
 	if err != nil {
-		return nil, fmt.Errorf("Xray %s: %w", command, err)
+		return nil, fmt.Errorf("команда Xray %s: %w", command, err)
 	}
 	return output, nil
 }
