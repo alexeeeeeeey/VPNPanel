@@ -31,3 +31,24 @@ func TestUpgradePreservesPeersWithoutBearer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOldRecoveryRegistrationStopsUpgradeBeforeChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "panel.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`CREATE TABLE control(state BLOB NOT NULL);
+ INSERT INTO control VALUES('{"Protection":{"Owners":[{"Encrypt":"old","Verify":"old"}]}}');`); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(path); err == nil {
+		s.DB.Close()
+		t.Fatal("opened incompatible recovery database")
+	}
+	var count int
+	if err = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("database changed: %d %v", count, err)
+	}
+}

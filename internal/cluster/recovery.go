@@ -3,36 +3,31 @@ package cluster
 import (
 	"bytes"
 	"compress/gzip"
-	"crypto/ecdh"
 	"crypto/ed25519"
-	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"vpnpanel/internal/store"
 )
 
-const restoreMagic = "VPNPANEL-RESTORE-1\n"
-
-var kem = hpke.DHKEM(ecdh.X25519())
 var errInvalidRecovery = errors.New("неверный ключ, подпись или поколение восстановления")
 
 // Owner keys are independent of the operating signing key. The first
 // owner identifies the cluster. Each subsequent pair requires the previous owner.
 type Owner struct {
-	Encrypt       []byte
-	Verify        ed25519.PublicKey
+	Verify        ed25519.PublicKey `json:"signing_key"`
 	Authorization []byte
 }
 type Secret struct {
-	Decrypt []byte
-	Seed    []byte
+	Seed []byte
 }
 type Reset struct {
+	Request   string
 	Epoch     int64
 	Root      appointment
 	Key       int
@@ -57,12 +52,12 @@ func (p Protection) last() Owner     { return p.Owners[len(p.Owners)-1] }
 func (p Protection) resetMessage() []byte {
 	r := p.Reset
 	r.Signature = nil
-	return append([]byte("vpnpanel/reset/v1/"+p.cluster()+"/"), serial(r)...)
+	return append([]byte("vpnpanel/reset/v2/"+p.cluster()+"/"), serial(r)...)
 }
 func (k Owner) Fingerprint() string { return hash(k.rotation()) }
 func (k Owner) rotation() []byte {
 	k.Authorization = nil
-	return append([]byte("vpnpanel/rotate/v1/"), serial(k)...)
+	return append([]byte("vpnpanel/rotate/v2/"), serial(k)...)
 }
 func (p Protection) valid() bool {
 	if len(p.Owners) == 0 || len(p.Origin) != ed25519.PublicKeySize {
@@ -70,9 +65,6 @@ func (p Protection) valid() bool {
 	}
 	for i, k := range p.Owners {
 		if len(k.Verify) != ed25519.PublicKeySize {
-			return false
-		}
-		if _, err := kem.NewPublicKey(k.Encrypt); err != nil {
 			return false
 		}
 		if i == 0 && len(k.Authorization) != 0 {
@@ -86,7 +78,13 @@ func (p Protection) valid() bool {
 	if r.Epoch == 0 {
 		return true
 	}
-	return r.Epoch > 0 && r.Key >= 0 && r.Key < len(p.Owners) && ed25519.Verify(p.Owners[r.Key].Verify, p.resetMessage(), r.Signature)
+	if r.Epoch < 0 || r.Key < 0 || r.Key >= len(p.Owners) || len(r.Request) != 64 {
+		return false
+	}
+	if len(r.Root.Public) != ed25519.PublicKeySize || !nodeID.MatchString(r.Root.ID) {
+		return false
+	}
+	return ed25519.Verify(p.Owners[r.Key].Verify, p.resetMessage(), r.Signature)
 }
 func (p Protection) matches(chain []appointment) bool {
 	if !p.valid() || len(chain) == 0 || !(State{}).accept(chain) {
@@ -133,41 +131,6 @@ func (s *State) authority(in packet) (bool, error) {
 	s.Protection = p
 	return false, nil
 }
-func seal(public []byte, domain string, data []byte) ([]byte, error) {
-	k, err := kem.NewPublicKey(public)
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	if _, err = gz.Write(data); err != nil {
-		return nil, err
-	}
-	if err = gz.Close(); err != nil {
-		return nil, err
-	}
-	return hpke.Seal(k, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("vpnpanel/"+domain+"/v1"), buf.Bytes())
-}
-func openBox(private []byte, domain string, cipher []byte, v any) error {
-	k, err := kem.NewPrivateKey(private)
-	if err != nil {
-		return err
-	}
-	raw, err := hpke.Open(k, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("vpnpanel/"+domain+"/v1"), cipher)
-	if err != nil {
-		return errInvalidRecovery
-	}
-	gz, err := gzip.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	raw, err = io.ReadAll(io.LimitReader(gz, expandedLimit+1))
-	if err != nil || len(raw) > expandedLimit {
-		return errInvalidRecovery
-	}
-	return json.Unmarshal(raw, v)
-}
 
 type miniDump struct {
 	Protection Protection
@@ -181,27 +144,9 @@ type miniDump struct {
 
 func (d miniDump) message() []byte {
 	d.Signature = nil
-	return []byte("vpnpanel/archive/v1/" + hash(serial(d)))
+	return []byte("vpnpanel/archive/v2/" + hash(serial(d)))
 }
 
-type Target struct {
-	ID         string
-	Public     []byte
-	Protection Protection
-}
-type restoration struct {
-	Protection Protection
-	Private    ed25519.PrivateKey
-	Data       store.Snapshot
-	Peers      []Peer
-	Settings   json.RawMessage
-	Signature  []byte
-}
-
-func (r restoration) message() []byte {
-	r.Signature = nil
-	return []byte("vpnpanel/restore/v1/" + hash(serial(r)))
-}
 func (k Secret) signer() (ed25519.PrivateKey, error) {
 	if len(k.Seed) != ed25519.SeedSize {
 		return nil, errInvalidRecovery
@@ -213,61 +158,91 @@ func (k Secret) owner() (Owner, error) {
 	if err != nil {
 		return Owner{}, err
 	}
-	dec, err := kem.NewPrivateKey(k.Decrypt)
-	if err != nil {
-		return Owner{}, err
-	}
-	return Owner{Encrypt: dec.PublicKey().Bytes(), Verify: priv.Public().(ed25519.PublicKey)}, nil
+	return Owner{Verify: priv.Public().(ed25519.PublicKey)}, nil
 }
 func generate() (Secret, error) {
-	dec, err := kem.GenerateKey()
-	if err != nil {
-		return Secret{}, err
-	}
-	raw, err := dec.Bytes()
-	if err != nil {
-		return Secret{}, err
-	}
 	_, sign, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return Secret{}, err
 	}
-	return Secret{raw, sign.Seed()}, nil
+	return Secret{Seed: sign.Seed()}, nil
 }
-func decryptDump(secret Secret, raw []byte) (miniDump, error) {
-	var d miniDump
-	if err := openBox(secret.Decrypt, "archive", raw, &d); err != nil {
-		return d, err
+
+func encodeDump(d miniDump) ([]byte, error) {
+	raw := serial(d)
+	if len(raw) > expandedLimit {
+		return nil, errors.New("архив превышает 64 МиБ")
 	}
-	owner, err := secret.owner()
-	if err != nil || !d.Protection.matches(d.Chain) || !bytes.Equal(d.Protection.last().Verify, owner.Verify) || !ed25519.Verify(d.Chain[len(d.Chain)-1].Public, d.message(), d.Signature) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func readDump(raw []byte) (miniDump, error) {
+	var d miniDump
+	if len(raw) > archiveLimit {
 		return d, errInvalidRecovery
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return d, errors.New("нужен подписанный gzip-архив VPNPanel")
+	}
+	defer gz.Close()
+	data, err := io.ReadAll(io.LimitReader(gz, expandedLimit+1))
+	if err != nil || len(data) > expandedLimit || json.Unmarshal(data, &d) != nil {
+		return miniDump{}, errInvalidRecovery
+	}
+	if !d.Protection.matches(d.Chain) || !ed25519.Verify(d.Chain[len(d.Chain)-1].Public, d.message(), d.Signature) {
+		return miniDump{}, errInvalidRecovery
 	}
 	return d, nil
 }
-func prepare(d miniDump, t Target, owner Secret, exclude map[string]bool) ([]byte, error) {
-	p := t.Protection
-	sign, err := owner.signer()
-	if err != nil || !p.valid() || !p.extends(d.Protection) || !bytes.Equal(sign.Public().(ed25519.PublicKey), p.last().Verify) || !nodeID.MatchString(t.ID) {
-		return nil, errInvalidRecovery
-	}
-	pub, priv, err := ed25519.GenerateKey(nil)
+
+// Only the public request leaves the node. Its hash binds approval to this
+// archive, the excluded peers and the authority in effect when it was selected.
+type Target struct {
+	ID         string
+	Public     ed25519.PublicKey
+	Protection Protection
+	Archive    string
+	Created    int64
+	Exclude    []string
+}
+type pendingRecovery struct {
+	Private ed25519.PrivateKey
+	Dump    []byte
+	Exclude []string
+}
+
+func (r pendingRecovery) target(id string, p Protection) (Target, miniDump, error) {
+	d, err := readDump(r.Dump)
 	if err != nil {
-		return nil, err
+		return Target{}, d, err
 	}
-	epoch := max(time.Now().UnixMilli(), p.Reset.Epoch+1, d.Protection.Reset.Epoch+1)
-	p.Reset = Reset{Epoch: epoch, Root: appointment{ID: t.ID, Public: pub}, Key: len(p.Owners) - 1}
-	p.Reset.Signature = ed25519.Sign(sign, p.resetMessage())
-	r := restoration{Protection: p, Private: priv, Data: d.Data, Settings: d.Settings}
-	for _, peer := range d.Peers {
-		if peer.ID != t.ID && !exclude[peer.ID] {
-			r.Peers = append(r.Peers, peer)
+	if len(r.Private) != ed25519.PrivateKeySize || !p.valid() || !p.extends(d.Protection) || p.Reset.Epoch < d.Protection.Reset.Epoch {
+		return Target{}, d, errInvalidRecovery
+	}
+	for _, excluded := range r.Exclude {
+		if !slices.ContainsFunc(d.Peers, func(peer Peer) bool { return peer.ID == excluded }) {
+			return Target{}, d, fmt.Errorf("неизвестный UUID %q", excluded)
 		}
 	}
-	r.Signature = ed25519.Sign(sign, r.message())
-	cipher, err := seal(t.Public, "restore", serial(r))
-	if err != nil {
-		return nil, err
+	return Target{ID: id, Public: r.Private.Public().(ed25519.PublicKey), Protection: p, Archive: hash(r.Dump), Created: d.Created, Exclude: r.Exclude}, d, nil
+}
+func signTarget(t Target, owner Secret) (Reset, error) {
+	p := t.Protection
+	sign, err := owner.signer()
+	if err != nil || !p.valid() || !bytes.Equal(sign.Public().(ed25519.PublicKey), p.last().Verify) || !nodeID.MatchString(t.ID) || len(t.Public) != ed25519.PublicKeySize || len(t.Archive) != 64 {
+		return Reset{}, errInvalidRecovery
 	}
-	return append([]byte(restoreMagic), cipher...), nil
+	epoch := max(time.Now().UnixMilli(), p.Reset.Epoch+1)
+	p.Reset = Reset{Request: hash(serial(t)), Epoch: epoch, Root: appointment{ID: t.ID, Public: t.Public}, Key: len(p.Owners) - 1}
+	p.Reset.Signature = ed25519.Sign(sign, p.resetMessage())
+	return p.Reset, nil
 }

@@ -115,6 +115,10 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 			return out, e
 		}
 		defer tx.Rollback()
+		dump, e := readDump(in.Archive)
+		if e != nil || !bytes.Equal(serial(dump.Protection), serial(st.Protection)) || !bytes.Equal(serial(dump.Chain), serial(in.Chain)) {
+			return out, errInvalidRecovery
+		}
 		if e = retain(tx, in.Archive, time.Now().Unix()); e != nil {
 			return out, e
 		}

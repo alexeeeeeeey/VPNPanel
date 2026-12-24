@@ -66,6 +66,24 @@ func Open(path string) (*Store, error) {
 		}
 		return nil, fmt.Errorf("legacy replication database: initialize a fresh panel database")
 	}
+	var controlExists bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='control')").Scan(&controlExists); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if controlExists {
+		var incompatible bool
+		err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM control
+ WHERE json_array_length(CAST(state AS TEXT),'$.Protection.Owners')>0
+ AND json_extract(CAST(state AS TEXT),'$.Protection.Owners[0].signing_key') IS NULL)`).Scan(&incompatible)
+		if err != nil || incompatible {
+			db.Close()
+			if err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("база с прежним форматом ключа восстановления не поддерживается")
+		}
+	}
 	_, err = db.Exec(`PRAGMA busy_timeout=5000;
 PRAGMA journal_mode=WAL;
 PRAGMA secure_delete=ON;

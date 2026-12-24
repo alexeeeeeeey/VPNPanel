@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"vpnpanel/internal/store"
@@ -109,6 +110,9 @@ func createArchive(ctx context.Context, s *store.Store, st State, now int64) err
 	if st.Role != "leader" || len(st.Protection.Owners) == 0 {
 		return nil
 	}
+	if !st.Protection.matches(st.Chain) {
+		return errInvalidRecovery
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -175,18 +179,14 @@ func createArchive(ctx context.Context, s *store.Store, st State, now int64) err
 	}
 	d.Created = now
 	d.Signature = ed25519.Sign(st.Private, d.message())
-	raw := serial(d)
-	if len(raw) > expandedLimit {
-		return errors.New("архив превышает 64 МиБ")
-	}
-	cipher, err := seal(st.Protection.last().Encrypt, "archive", raw)
+	raw, err := encodeDump(d)
 	if err != nil {
 		return err
 	}
-	if err = retain(tx, cipher, now); err != nil {
+	if err = retain(tx, raw, now); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("INSERT OR REPLACE INTO archive_source VALUES(1,?,?,?)", now, fingerprint, hash(cipher)); err != nil {
+	if _, err = tx.Exec("INSERT OR REPLACE INTO archive_source VALUES(1,?,?,?)", now, fingerprint, hash(raw)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -251,37 +251,26 @@ func Configure(s *store.Store, owner Owner) error {
 	}
 	return tx.Commit()
 }
-func RecoveryTarget(s *store.Store) (Target, error) {
+func RecoveryTarget(s *store.Store, raw []byte, exclude []string) (Target, error) {
 	st, err := Load(s.DB)
 	if err != nil {
 		return Target{}, err
-	}
-	if !st.Protection.valid() {
-		return Target{}, errInvalidRecovery
 	}
 	self, err := s.Identity()
 	if err != nil {
 		return Target{}, err
 	}
-	k, err := kem.GenerateKey()
+	_, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return Target{}, err
 	}
-	raw, err := k.Bytes()
+	pending := pendingRecovery{Private: private, Dump: raw, Exclude: exclude}
+	t, _, err := pending.target(self.ID, st.Protection)
 	if err != nil {
 		return Target{}, err
 	}
-	if _, err = s.DB.Exec("INSERT OR IGNORE INTO recovery_target VALUES(1,?)", raw); err != nil {
-		return Target{}, err
-	}
-	if err = s.DB.QueryRow("SELECT secret FROM recovery_target").Scan(&raw); err != nil {
-		return Target{}, err
-	}
-	k, err = kem.NewPrivateKey(raw)
-	if err != nil {
-		return Target{}, err
-	}
-	return Target{self.ID, k.PublicKey().Bytes(), st.Protection}, nil
+	_, err = s.DB.Exec("INSERT OR REPLACE INTO recovery_target(id,secret) VALUES(1,?)", serial(pending))
+	return t, err
 }
 
 type Pin struct {
@@ -310,7 +299,7 @@ func clearAuthority(tx *sql.Tx) error {
 	_, err := tx.Exec("DELETE FROM panel_nodes;DELETE FROM receipts;DELETE FROM handoff;DELETE FROM archive_source;DELETE FROM recovery_target;DELETE FROM external_usage")
 	return err
 }
-func Restore(ctx context.Context, s *store.Store, raw []byte) error {
+func Restore(ctx context.Context, s *store.Store, approved Reset) error {
 	st, err := Load(s.DB)
 	if err != nil {
 		return err
@@ -328,45 +317,43 @@ func Restore(ctx context.Context, s *store.Store, raw []byte) error {
 	if err = tx.QueryRow("SELECT secret FROM recovery_target").Scan(&secret); err != nil {
 		return err
 	}
-	var r restoration
-	cipher, ok := bytes.CutPrefix(raw, []byte(restoreMagic))
-	if !ok {
-		return errInvalidRecovery
-	}
-	if err = openBox(secret, "restore", cipher, &r); err != nil {
+	var pending pendingRecovery
+	if err = json.Unmarshal(secret, &pending); err != nil {
 		return err
 	}
-	p := r.Protection
-	if !st.Protection.valid() || !p.valid() || !p.extends(st.Protection) || len(st.Protection.Owners) != len(p.Owners) {
+	t, d, err := pending.target(self.ID, st.Protection)
+	if err != nil {
+		return err
+	}
+	p := st.Protection
+	if approved.Request != hash(serial(t)) || approved.Epoch <= p.Reset.Epoch || approved.Key != len(p.Owners)-1 || approved.Root.ID != self.ID || !bytes.Equal(approved.Root.Public, t.Public) {
 		return errInvalidRecovery
 	}
-	if p.Reset.Epoch <= st.Protection.Reset.Epoch || p.Reset.Key != len(p.Owners)-1 || p.Reset.Root.ID != self.ID {
-		return errInvalidRecovery
-	}
-	if len(r.Private) != ed25519.PrivateKeySize || !bytes.Equal(r.Private.Public().(ed25519.PublicKey), p.Reset.Root.Public) {
-		return errInvalidRecovery
-	}
-	if !ed25519.Verify(p.last().Verify, r.message(), r.Signature) {
+	p.Reset = approved
+	if !p.valid() {
 		return errInvalidRecovery
 	}
 	if err = clearAuthority(tx); err != nil {
 		return err
 	}
-	for _, peer := range r.Peers {
-		if _, err = peer.Validate(); err != nil || peer.ID == self.ID {
+	for _, peer := range d.Peers {
+		if peer.ID == self.ID || slices.Contains(t.Exclude, peer.ID) {
+			continue
+		}
+		if _, err = peer.Validate(); err != nil {
 			return errInvalidRecovery
 		}
 		if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?)", peer.ID, peer.Name, peer.URL); err != nil {
 			return err
 		}
 	}
-	if err = r.Data.Apply(ctx, tx, store.Shared, ""); err != nil {
+	if err = d.Data.Apply(ctx, tx, store.Shared, ""); err != nil {
 		return err
 	}
-	if err = restoreSettings(ctx, tx, r.Settings); err != nil {
+	if err = restoreSettings(ctx, tx, d.Settings); err != nil {
 		return err
 	}
-	next := State{Role: "leader", Private: r.Private, Chain: []appointment{p.Reset.Root}, Protection: p}
+	next := State{Role: "leader", Private: pending.Private, Chain: []appointment{p.Reset.Root}, Protection: p}
 	if err = next.save(tx); err != nil {
 		return err
 	}

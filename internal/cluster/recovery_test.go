@@ -120,7 +120,7 @@ func TestOwnerRestoreAndRejectPreviousLeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	if list, _ := Archives(head.DB); len(list) != 1 {
-		t.Fatal("duplicate ciphertext for unchanged data")
+		t.Fatal("duplicate archive for unchanged data")
 	}
 	if _, err = syncPeer(ctx, head, original, peer, false); err != nil {
 		t.Fatal(err)
@@ -129,50 +129,75 @@ func TestOwnerRestoreAndRejectPreviousLeader(t *testing.T) {
 	if err = worker.DB.QueryRow("SELECT body FROM archives").Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, []byte("secret-sub")) {
-		t.Fatal("plaintext archive")
+	dump, err := readDump(raw)
+	if err != nil || !bytes.Contains(serial(dump), []byte("secret-sub")) {
+		t.Fatalf("cannot read signed archive without a key: %v", err)
 	}
 	wrong, _ := generate()
-	if _, err = decryptDump(wrong, raw); err == nil {
-		t.Fatal("accepted wrong key")
-	}
-	dump, err := decryptDump(secret, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if len(dump.Data) != 3 || dump.Data["xray_usage"] != nil || bytes.Contains(serial(dump), serial(original.Private)) {
 		t.Fatal("unexpected archive content")
 	}
-	target, err := RecoveryTarget(worker)
+	dump.Created++
+	forged, err := encodeDump(dump)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = prepare(dump, target, wrong, nil); err == nil {
+	if _, err = RecoveryTarget(worker, forged, nil); err == nil {
+		t.Fatal("accepted modified archive")
+	}
+	target, err := RecoveryTarget(worker, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = signTarget(target, wrong); err == nil {
 		t.Fatal("wrong owner")
 	}
-	bundle, err := prepare(dump, target, secret, nil)
+	altered := target
+	altered.Archive = hash([]byte("other"))
+	different, err := signTarget(altered, secret)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if Restore(ctx, worker, different) == nil {
+		t.Fatal("approval for another archive accepted")
+	}
+	approved, err := signTarget(target, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state(t, worker).Role != "worker" {
+		t.Fatal("became leader before approval")
 	}
 	if _, err = worker.DB.Exec("DELETE FROM users"); err != nil {
 		t.Fatal(err)
 	}
-	corrupt := bytes.Clone(bundle)
-	corrupt[len(corrupt)-1] ^= 1
+	corrupt := approved
+	corrupt.Signature = bytes.Clone(approved.Signature)
+	corrupt.Signature[0] ^= 1
 	if Restore(ctx, worker, corrupt) == nil {
 		t.Fatal("accepted tampered restore")
 	}
-	if err = Restore(ctx, worker, bundle); err != nil {
+	if err = Restore(ctx, worker, approved); err != nil {
 		t.Fatal(err)
 	}
 	var url, title string
 	if err = worker.DB.QueryRow("SELECT body->>'public_url',body->>'title' FROM subscription_settings").Scan(&url, &title); err != nil || url != "https://local.example/sub" || title != "Restored" {
 		t.Fatalf("restored subscription: url=%q title=%q err=%v", url, title, err)
 	}
-	if Restore(ctx, worker, bundle) == nil {
+	if Restore(ctx, worker, approved) == nil {
 		t.Fatal("replayed restore")
 	}
 	restored := state(t, worker)
+	if !bytes.Equal(restored.Private.Public().(ed25519.PublicKey), target.Public) || bytes.Equal(restored.Private, original.Private) {
+		t.Fatal("wrong signing key")
+	}
+	for _, public := range [][]byte{serial(approved), serial(target)} {
+		for _, sensitive := range [][]byte{serial(restored.Private), serial(restored.Private.Seed()), serial(secret.Seed), []byte("secret-sub")} {
+			if bytes.Contains(public, sensitive) {
+				t.Fatal("private data in signing exchange")
+			}
+		}
+	}
 	if restored.Role != "leader" || restored.Protection.Reset.Epoch == 0 {
 		t.Fatal("no recovery authority")
 	}
@@ -258,14 +283,21 @@ func TestConsoleRecoveryRoundTrip(t *testing.T) {
 	run("list", "-db", path)
 	run("export", "-db", path)
 	run("inspect", "-dump", "panel.vpn")
-	run("pin", "-dump", "panel.vpn")
+	raw, err := os.ReadFile("panel.vpn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run("pin", "-id", hash(raw))
 	run("apply-pin", "-db", path)
 	list, err := Archives(s.DB)
 	if err != nil || len(list) != 1 || !list[0].Pinned {
 		t.Fatalf("pin failed: %v %v", list, err)
 	}
 	run("target", "-db", path)
-	run("prepare", "-dump", "panel.vpn")
+	if err = os.Remove("panel.vpn"); err != nil {
+		t.Fatal(err)
+	}
+	run("sign")
 	if err = s.DB.Close(); err != nil {
 		t.Fatal(err)
 	}

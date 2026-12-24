@@ -47,6 +47,9 @@ func Load(db *sql.DB) (State, error) {
 		return s, err
 	}
 	err := json.Unmarshal(raw, &s)
+	if err == nil && len(s.Protection.Owners) > 0 && len(s.Protection.last().Verify) == 0 {
+		return State{}, errors.New("неподдерживаемый формат ключа восстановления в базе")
+	}
 	s.Role = role
 	return s, err
 }

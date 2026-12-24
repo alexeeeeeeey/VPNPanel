@@ -6,10 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"vpnpanel/internal/store"
@@ -24,7 +24,7 @@ func recoveryDSN(path string) string {
 func nodeRecovery(command string, args []string) error {
 	flags := flag.NewFlagSet("recovery "+command, flag.ContinueOnError)
 	dbPath := flags.String("db", "/var/lib/vpnpanel/panel.db", "existing panel database")
-	var file, id string
+	var file, id, dump, exclude string
 	switch command {
 	case "configure":
 		flags.StringVar(&file, "public", "owner.public", "public owner registration")
@@ -32,11 +32,14 @@ func nodeRecovery(command string, args []string) error {
 		flags.StringVar(&id, "id", "latest", "archive ID or latest")
 		flags.StringVar(&file, "out", "panel.vpn", "new archive file")
 	case "target":
-		flags.StringVar(&file, "out", "target.json", "new public recipient file")
+		flags.StringVar(&file, "out", "target.json", "new public recovery request")
+		flags.StringVar(&id, "id", "", "local archive ID (default latest)")
+		flags.StringVar(&dump, "dump", "", "archive from another node")
+		flags.StringVar(&exclude, "exclude", "", "comma-separated UUIDs of untrusted peers")
 	case "apply-pin":
 		flags.StringVar(&file, "in", "archive.pin", "signed pin request")
 	case "restore":
-		flags.StringVar(&file, "in", "restore.vpn", "owner-authorized restore package")
+		flags.StringVar(&file, "in", "approval.json", "signed recovery approval")
 	}
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -77,9 +80,17 @@ func nodeRecovery(command string, args []string) error {
 			return err
 		}
 		fmt.Println("Отпечаток ключа владельца", owner.Fingerprint())
-	case "export":
+	case "export", "target":
+		if _, err = os.Lstat(file); !os.IsNotExist(err) {
+			return fmt.Errorf("нужен новый путь для %q", file)
+		}
 		var raw []byte
-		if id == "latest" {
+		if dump != "" {
+			if id != "" {
+				return errors.New("укажите только -id или -dump")
+			}
+			raw, err = readArchive(dump)
+		} else if id == "" || id == "latest" {
 			err = db.QueryRow("SELECT body FROM archives ORDER BY received DESC LIMIT 1").Scan(&raw)
 		} else {
 			err = db.QueryRow("SELECT body FROM archives WHERE id=?", id).Scan(&raw)
@@ -90,16 +101,21 @@ func nodeRecovery(command string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return writeNew(file, raw)
-	case "target":
-		target, err := RecoveryTarget(s)
+		if command == "export" {
+			return writeNew(file, raw)
+		}
+		var removed []string
+		if exclude != "" {
+			removed = strings.Split(exclude, ",")
+		}
+		target, err := RecoveryTarget(s, raw, removed)
 		if err != nil {
 			return err
 		}
 		if err = writeNew(file, serial(target)); err != nil {
 			return err
 		}
-		fmt.Println("Получатель", target.ID)
+		showTarget(target)
 	case "apply-pin":
 		var pin Pin
 		if err = readJSON(file, &pin); err != nil {
@@ -107,19 +123,11 @@ func nodeRecovery(command string, args []string) error {
 		}
 		return PinArchive(s, pin)
 	case "restore":
-		f, err := os.Open(file)
-		if err != nil {
+		var approved Reset
+		if err = readJSON(file, &approved); err != nil {
 			return err
 		}
-		defer f.Close()
-		raw, err := io.ReadAll(io.LimitReader(f, Limit+1))
-		if err != nil {
-			return err
-		}
-		if len(raw) > Limit {
-			return errors.New("пакет восстановления больше 8 МиБ")
-		}
-		if err = Restore(context.Background(), s, raw); err != nil {
+		if err = Restore(context.Background(), s, approved); err != nil {
 			return err
 		}
 		fmt.Println("Управление восстановлено. Запустите службу vpnpanel.")
