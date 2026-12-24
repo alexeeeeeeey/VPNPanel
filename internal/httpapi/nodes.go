@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -68,7 +67,34 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			_ = db.QueryRow("SELECT checked,error,json_remove(metrics,'$.archive') FROM node_sync WHERE id=?", id).Scan(&checked, &issue, &metrics)
 			items = append(items, map[string]any{"id": id, "name": all[id].Name, "url": all[id].URL, "managed": true, "checked": checked, "sync_error": issue, "metrics": json.RawMessage(orNull(metrics))})
 		}
-		httpx.Write(w, 200, map[string]any{"role": st.Role, "nodes": nodes, "items": items, "self": self, "error": ""})
+		var code string
+		if st.Role != "leader" && self.URL != "" && st.LeaderPublic() != "" {
+			if u, err := url.Parse(self.URL); err == nil {
+				code, _ = st.ConnectionCode(cluster.Peer{ID: self.ID, Name: self.Name, URL: self.URL}, u.Path)
+			}
+		}
+		httpx.Write(w, 200, map[string]any{"role": st.Role, "nodes": nodes, "items": items, "self": self, "leader_public": st.LeaderPublic(), "connection": code, "error": ""})
+	})
+	r.Post("/nodes/local/leader", func(w http.ResponseWriter, req *http.Request) {
+		var id string
+		if db.QueryRow("SELECT uuid FROM node_identity").Scan(&id) != nil || cluster.InitLeader(db, id) != nil {
+			httpx.Fail(w, 409, "Не удалось назначить головную панель")
+			return
+		}
+		httpx.Write(w, 200, map[string]bool{"ok": true})
+	})
+	r.Post("/nodes/local/trust", func(w http.ResponseWriter, req *http.Request) {
+		var in struct {
+			Public string `json:"leader_public"`
+		}
+		if !httpx.Read(w, req, &in) {
+			return
+		}
+		if err := cluster.TrustLeader(db, in.Public); err != nil {
+			httpx.Fail(w, 400, err.Error())
+			return
+		}
+		httpx.Write(w, 200, map[string]bool{"ok": true})
 	})
 	save := func(w http.ResponseWriter, req *http.Request) {
 		var input struct {
@@ -81,7 +107,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 		p := input.Peer
 		if chi.URLParam(req, "id") == "local" {
 			p.Name = strings.TrimSpace(p.Name)
-			if p.Name == "" || len(p.Name) > 120 || input.Code != "" || p.Key != "" {
+			if p.Name == "" || len(p.Name) > 120 || input.Code != "" {
 				httpx.Fail(w, 400, "Укажите имя и публичный URL своего узла")
 				return
 			}
@@ -101,56 +127,34 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			httpx.Write(w, 200, map[string]bool{"ok": true})
 			return
 		}
+		st, err := cluster.Load(db)
+		if err != nil || st.Role != "leader" {
+			httpx.Fail(w, 409, "Сначала назначьте головную панель")
+			return
+		}
+		id := chi.URLParam(req, "id")
 		if input.Code != "" {
-			var decoded []byte
-			var err error
-			for _, encoding := range []*base64.Encoding{base64.RawURLEncoding, base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding} {
-				decoded, err = encoding.DecodeString(strings.TrimSpace(input.Code))
-				if err == nil {
-					break
-				}
-			}
-			if err != nil || json.Unmarshal(decoded, &p) != nil {
+			raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(input.Code))
+			var conn cluster.Connection
+			if err != nil || json.Unmarshal(raw, &conn) != nil || conn.Leader == "" {
 				httpx.Fail(w, 400, "Некорректная строка подключения")
 				return
 			}
-		}
-		id := chi.URLParam(req, "id")
-		if p.Name == "" && id == "" {
-			p.Name = p.ID
-		}
-		if id != "" {
-			var old cluster.Peer
-			if err := db.QueryRowContext(req.Context(), "SELECT id,name,url,api_key FROM panel_nodes WHERE id=?", id).Scan(&old.ID, &old.Name, &old.URL, &old.Key); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					httpx.Fail(w, 404, "Сервер не найден")
-				} else {
-					httpx.Fail(w, 500, "Не удалось прочитать сервер")
-				}
+			if conn.Leader != st.LeaderPublic() || id != "" && id != conn.ID {
+				httpx.Fail(w, 409, "Не совпадает публичный ключ головной панели или UUID узла")
 				return
 			}
+			p = conn.Peer
+		} else if id != "" {
 			p.ID = id
-			if p.Name == "" {
-				p.Name = old.Name
-			}
-			if p.Key == "" && p.URL == old.URL {
-				p.Key = old.Key
-			}
 		}
-		if id == "" && (len(p.ID) != 36 || p.Name == p.ID) {
-			p.ID = store.UUID()
+		if len(p.ID) != 36 {
+			httpx.Fail(w, 400, "Укажите UUID узла")
+			return
 		}
 		p.Name = strings.TrimSpace(p.Name)
 		if p.Name == "" || len(p.Name) > 120 {
 			httpx.Fail(w, 400, "Укажите имя длиной от 1 до 120 байт")
-			return
-		}
-		if p.Key == os.Getenv("VPNPANEL_NODE_KEY") && p.Key != "" {
-			httpx.Fail(w, 400, "У каждого узла должен быть собственный ключ")
-			return
-		}
-		if len(p.Key) < 32 {
-			httpx.Fail(w, 400, "Укажите ключ узла")
 			return
 		}
 		target, err := p.Validate()
@@ -158,14 +162,29 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			httpx.Fail(w, 400, err.Error())
 			return
 		}
-		if id == "" || input.Code != "" || input.Peer.Key != "" {
+		var oldURL string
+		if id != "" {
+			err = db.QueryRowContext(req.Context(), "SELECT url FROM panel_nodes WHERE id=?", id).Scan(&oldURL)
+			if errors.Is(err, sql.ErrNoRows) {
+				httpx.Fail(w, 404, "Сервер не найден")
+				return
+			}
+			if err != nil {
+				httpx.Fail(w, 500, "Не удалось прочитать сервер")
+				return
+			}
+		}
+		if oldURL != p.URL || input.Code != "" {
 			endpoint := "/node-api/status"
 			probe, err := http.NewRequestWithContext(req.Context(), http.MethodGet, target.String()+endpoint, nil)
 			if err != nil {
 				httpx.Fail(w, 400, "Некорректный адрес узла")
 				return
 			}
-			probe.Header.Set("Authorization", "Bearer "+p.Key)
+			if st.Sign(probe, p.ID, "status") != nil {
+				httpx.Fail(w, 500, "Ошибка подписи")
+				return
+			}
 			client := &http.Client{Transport: cluster.Transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			response, err := client.Do(probe)
 			if err != nil {
@@ -177,15 +196,19 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			}
 			err = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&identity)
 			response.Body.Close()
+			if response.StatusCode == 403 {
+				httpx.Fail(w, 403, "Узел не доверяет ключу этой панели")
+				return
+			}
 			if response.StatusCode != 200 || err != nil || !validation.PathSegment.MatchString(identity.ID) || len(identity.ID) != 36 {
 				httpx.Fail(w, 502, "Узел не передал свой UUID")
 				return
 			}
-			if id != "" && id != identity.ID || input.Code != "" && len(p.ID) == 36 && p.ID != identity.ID {
+			if p.ID != identity.ID {
 				httpx.Fail(w, 409, "UUID узла не совпадает со строкой подключения")
 				return
 			}
-			p.ID = identity.ID
+
 			var own string
 			if err := db.QueryRowContext(req.Context(), "SELECT uuid FROM node_identity WHERE singleton=1").Scan(&own); err != nil {
 				httpx.Fail(w, 500, "Не удалось прочитать UUID панели")
@@ -197,18 +220,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			}
 		}
 		if id == "" {
-			tx, err := db.BeginTx(req.Context(), nil)
-			if err != nil {
-				httpx.Fail(w, 500, "Ошибка транзакции")
-				return
-			}
-			defer tx.Rollback()
-			var own string
-			if tx.QueryRow("SELECT uuid FROM node_identity").Scan(&own) != nil || cluster.Lead(tx, own) != nil {
-				httpx.Fail(w, 409, "Ошибка назначения роли")
-				return
-			}
-			result, err := tx.ExecContext(req.Context(), "INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING", p.ID, p.Name, p.URL, p.Key)
+			result, err := db.ExecContext(req.Context(), "INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING", p.ID, p.Name, p.URL)
 			if err != nil {
 				httpx.Fail(w, 500, "Не удалось добавить сервер")
 				return
@@ -217,12 +229,8 @@ func mountNodes(r chi.Router, db *sql.DB) {
 				httpx.Fail(w, 409, "Сервер с таким именем уже есть")
 				return
 			}
-			if tx.Commit() != nil {
-				httpx.Fail(w, 500, "Ошибка сохранения")
-				return
-			}
 		} else {
-			result, err := db.ExecContext(req.Context(), "UPDATE panel_nodes SET name=?,url=?,api_key=? WHERE id=?", p.Name, p.URL, p.Key, id)
+			result, err := db.ExecContext(req.Context(), "UPDATE panel_nodes SET name=?,url=? WHERE id=?", p.Name, p.URL, id)
 			if err != nil {
 				httpx.Fail(w, 500, "Не удалось сохранить сервер")
 				return
@@ -255,7 +263,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			return
 		}
 		var p cluster.Peer
-		err := db.QueryRowContext(req.Context(), "SELECT id,url,api_key FROM panel_nodes WHERE id=?", id).Scan(&p.ID, &p.URL, &p.Key)
+		err := db.QueryRowContext(req.Context(), "SELECT id,url FROM panel_nodes WHERE id=?", id).Scan(&p.ID, &p.URL)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				http.NotFound(w, req)
@@ -291,7 +299,6 @@ func mountNodes(r chi.Router, db *sql.DB) {
 				for _, k := range []string{"X-Control-Time", "X-Control-Signature", "X-Panel-Request"} {
 					r.Out.Header.Set(k, r.In.Header.Get(k))
 				}
-				r.Out.Header.Set("Authorization", "Bearer "+p.Key)
 			},
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 				httpx.Fail(w, 502, "Узел недоступен")

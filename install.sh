@@ -139,24 +139,27 @@ prompt_settings() {
     [[ $host =~ ^([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])$ ]] || fail 'Укажите хост без схемы, порта и пути.'
     valid_port "$port" || fail 'Неверный HTTPS-порт.'
     origin="https://$host:$((10#$port))"
+    leader_public=''
+    if [[ ! -f $database ]]; then
+        leader_public=$(ask 'Публичный ключ Ed25519 головной панели (Enter для своей панели или настройки позже)' '')
+        [[ -z $leader_public || $leader_public =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]] || fail 'Нужен публичный ключ Ed25519 в Base64.'
+    fi
 }
 
 prepare_config() {
-    local proxy node key_file inline_key
+    local proxy key_file inline_key
     if [[ -e $ENV_FILE ]]; then
         key_file=$(setting VPNPANEL_MTLS_PROXY_KEY_FILE '')
         inline_key=$(setting VPNPANEL_MTLS_PROXY_KEY '')
         [[ $key_file == "$CONF/access/proxy.key" && -z $inline_key ]] ||
             fail "Проверьте источник ключа прокси в $ENV_FILE."
-        node=$(setting VPNPANEL_NODE_KEY '')
         proxy=$(cat "$CONF/access/proxy.key")
-        [[ $proxy =~ ^[[:xdigit:]]{64}$ && $node =~ ^[[:alnum:]_-]{32,256}$ ]] || fail 'Проверьте ключи прокси и узла.'
-        sed -E '/^$/d; /^VPNPANEL_(LISTEN|BASE_PATH|DB|XRAY|XRAY_API|PUBLIC_ORIGIN)=/d' "$ENV_FILE" > "$work/env"
+        [[ $proxy =~ ^[[:xdigit:]]{64}$ ]] || fail 'Проверьте ключ прокси.'
+        sed -E '/^$/d; /^VPNPANEL_(NODE_KEY|LISTEN|BASE_PATH|DB|XRAY|XRAY_API|PUBLIC_ORIGIN)=/d' "$ENV_FILE" > "$work/env"
     else
         [[ ! -e $CONF/access/proxy.key && ! -e $CONF/access/cli.headers && ! -e $UNIT ]] || fail "Установка неполная. Восстановите $ENV_FILE."
-        node=$(openssl rand -hex 32)
         proxy=$(openssl rand -hex 32)
-        printf 'VPNPANEL_MTLS_PROXY_KEY_FILE=%s/access/proxy.key\nVPNPANEL_NODE_KEY=%s\n' "$CONF" "$node" > "$work/env"
+        printf 'VPNPANEL_MTLS_PROXY_KEY_FILE=%s/access/proxy.key\n' "$CONF" > "$work/env"
     fi
     printf '\nVPNPANEL_LISTEN=%s\nVPNPANEL_BASE_PATH=%s\nVPNPANEL_DB=%s\nVPNPANEL_XRAY=%s\nVPNPANEL_XRAY_API=%s\nVPNPANEL_PUBLIC_ORIGIN=%s\n' \
         "$listen" "$prefix" "$database" "$xray" "$api" "$origin" >> "$work/env"
@@ -348,13 +351,13 @@ main() {
     local code
     code=$(systemd-run --quiet --wait --pipe --collect --uid=vpnpanel \
         --property="EnvironmentFile=$ENV_FILE" --property="WorkingDirectory=$DATA" --property=UMask=0077 \
-        "$BIN/vpnpanel" -db="$database" -base-path="$prefix" -connection-url="$origin$prefix" -save-connection-url)
+        "$BIN/vpnpanel" -db="$database" -base-path="$prefix" -connection-url="$origin$prefix" -save-connection-url -trust-leader="$leader_public")
     [[ -n $code ]] || fail 'Не удалось создать строку подключения.'
     systemctl enable --quiet "$SERVICE"
     committed=1
     printf '\nVPNPanel %s работает на %s%s\nВнешний URL: %s%s/\n' "$version" "$listen" "$prefix" "$origin" "$prefix"
     printf 'Настройки: %s\nБаза: %s\n' "$ENV_FILE" "$database"
-    printf 'Подключение узла (содержит секрет):\n%s\n' "$code"
+    printf 'Подключение узла:\n%s\n' "$code"
     printf 'nginx и mTLS: %s/access.md\n' "$DOCS"
     if [[ -n $xray ]]; then printf 'Xray и статистика: %s/templates.md\n' "$DOCS"; fi
     printf 'Аварийное восстановление: на личном компьютере выполните vpnpanel recovery keygen. Инструкция: %s/recovery.md\n' "$DOCS"

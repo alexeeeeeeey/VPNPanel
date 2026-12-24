@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS subscription_settings (
  id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS panel_nodes (
- id TEXT PRIMARY KEY, url TEXT NOT NULL, api_key TEXT NOT NULL UNIQUE CHECK(length(api_key)>=32), name TEXT NOT NULL
+ id TEXT PRIMARY KEY, url TEXT NOT NULL, name TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS node_config (
  id INTEGER PRIMARY KEY CHECK(id=1), template_id TEXT NOT NULL
@@ -99,6 +99,19 @@ CREATE TABLE IF NOT EXISTS template_order (
  kind TEXT PRIMARY KEY CHECK(kind IN ('client','server')), body TEXT NOT NULL
 );
 `)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	var hasSecret bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('panel_nodes') WHERE name='api_key')").Scan(&hasSecret); err == nil && hasSecret {
+		_, err = db.Exec(`BEGIN IMMEDIATE;
+ CREATE TABLE public_nodes(id TEXT PRIMARY KEY,url TEXT NOT NULL,name TEXT NOT NULL);
+ INSERT INTO public_nodes SELECT id,url,name FROM panel_nodes;
+ DROP TABLE panel_nodes;
+ ALTER TABLE public_nodes RENAME TO panel_nodes;
+ COMMIT;`)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err

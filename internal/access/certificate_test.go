@@ -13,7 +13,6 @@ func TestCertificateAccessFailClosed(t *testing.T) {
 	key := strings.Repeat("a", 64)
 	t.Setenv("VPNPANEL_MTLS_PROXY_KEY", key)
 	t.Setenv("VPNPANEL_MTLS_PROXY_KEY_FILE", "")
-	t.Setenv("VPNPANEL_NODE_KEY", strings.Repeat("k", 32))
 	// Old password settings cannot restore password authentication.
 	t.Setenv("VPNPANEL_USER", "admin")
 	t.Setenv("VPNPANEL_PASSWORD", "password")
@@ -34,9 +33,9 @@ func TestCertificateAccessFailClosed(t *testing.T) {
 		{"untrusted caller", "203.0.113.1:1", "/panel/", key, "SUCCESS", "https", "", "", 404},
 		{"verified", "127.0.0.1:1", "/panel/", key, "SUCCESS", "https", "", "", 200},
 		{"verified IPv6", "[::1]:1", "/panel/api/state", key, "SUCCESS", "https", "", "", 200},
-		{"node key", "127.0.0.1:1", "/panel/node-api/status", "", "", "", "", strings.Repeat("k", 32), 200},
-		{"node key cannot download full journal", "127.0.0.1:1", "/panel/node-api/sync", "", "", "", "", strings.Repeat("k", 32), 404},
-		{"node key cannot open admin", "127.0.0.1:1", "/panel/api/state", "", "", "", "", strings.Repeat("k", 32), 404},
+		{"status reaches signature middleware", "127.0.0.1:1", "/panel/node-api/status", "", "", "", "", strings.Repeat("k", 32), 200},
+		{"legacy bearer cannot download full journal", "127.0.0.1:1", "/panel/node-api/sync", "", "", "", "", strings.Repeat("k", 32), 404},
+		{"legacy bearer cannot open admin", "127.0.0.1:1", "/panel/api/state", "", "", "", "", strings.Repeat("k", 32), 404},
 		{"local SSH CLI", "127.0.0.1:1", "/panel/api/state", key, "", "", "1", "", 200},
 		{"CLI cannot open HTML", "127.0.0.1:1", "/panel/", key, "", "", "1", "", 404},
 	} {

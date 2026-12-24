@@ -135,13 +135,13 @@ func createArchive(ctx context.Context, s *store.Store, st State, now int64) err
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query("SELECT id,name,url,api_key FROM panel_nodes ORDER BY id")
+	rows, err := tx.Query("SELECT id,name,url FROM panel_nodes ORDER BY id")
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var p Peer
-		if err = rows.Scan(&p.ID, &p.Name, &p.URL, &p.Key); err != nil {
+		if err = rows.Scan(&p.ID, &p.Name, &p.URL); err != nil {
 			rows.Close()
 			return err
 		}
@@ -154,8 +154,7 @@ func createArchive(ctx context.Context, s *store.Store, st State, now int64) err
 	if err = tx.QueryRow("SELECT uuid,name,url FROM node_identity").Scan(&self.ID, &self.Name, &self.URL); err != nil {
 		return err
 	}
-	self.Key = os.Getenv("VPNPANEL_NODE_KEY")
-	if _, err = self.Validate(); err == nil && len(self.Key) >= 32 {
+	if _, err = self.Validate(); err == nil {
 		d.Peers = append(d.Peers, self)
 	}
 	var settings []byte
@@ -357,7 +356,7 @@ func Restore(ctx context.Context, s *store.Store, raw []byte) error {
 		if _, err = peer.Validate(); err != nil || peer.ID == self.ID {
 			return errInvalidRecovery
 		}
-		if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", peer.ID, peer.Name, peer.URL, peer.Key); err != nil {
+		if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?)", peer.ID, peer.Name, peer.URL); err != nil {
 			return err
 		}
 	}

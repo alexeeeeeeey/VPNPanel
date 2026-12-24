@@ -13,7 +13,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
@@ -81,6 +80,12 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 		return out, err
 	}
 	denied := errors.New("invalid authority")
+	if st.Role == "standalone" && (len(st.Trusted) != ed25519.PublicKeySize || len(in.Chain) == 0 || !bytes.Equal(st.Trusted, in.Chain[len(in.Chain)-1].Public)) {
+		return out, denied
+	}
+	if st.Role == "worker" && len(st.Chain) == 0 {
+		return out, denied
+	}
 	reset, err := st.authority(in)
 	if err != nil {
 		return out, err
@@ -115,11 +120,13 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 		}
 		return out, tx.Commit()
 	}
-	if st.Role == "standalone" {
+	joining := st.Role == "standalone"
+	if joining {
 		if in.Promote != nil {
 			return out, denied
 		}
 
+		st.Trusted = nil
 		st.Role = "worker"
 	}
 	st.Chain = in.Chain
@@ -137,6 +144,12 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 		return out, err
 	}
 	defer tx.Rollback()
+	if joining {
+		var current string
+		if err = tx.QueryRow("SELECT json_extract(state,'$.Trusted') FROM control WHERE role='standalone'").Scan(&current); err != nil || current != st.LeaderPublic() {
+			return out, denied
+		}
+	}
 	if reset {
 		if err = clearAuthority(tx); err != nil {
 			return out, err
@@ -171,7 +184,7 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 			if _, err = p.Validate(); err != nil {
 				return out, err
 			}
-			if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", p.ID, p.Name, p.URL, p.Key); err != nil {
+			if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?)", p.ID, p.Name, p.URL); err != nil {
 				return out, err
 			}
 		}
@@ -270,7 +283,6 @@ func send(ctx context.Context, st State, p Peer, in packet) (reply, error) {
 	if err != nil {
 		return out, err
 	}
-	req.Header.Set("Authorization", "Bearer "+p.Key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "gzip")
 	if err = st.Sign(req, p.ID, "control"); err != nil {
@@ -289,7 +301,7 @@ func send(ctx context.Context, st State, p Peer, in packet) (reply, error) {
 	return out, err
 }
 func peers(db *sql.DB) ([]Peer, error) {
-	rows, err := db.Query("SELECT id,name,url,api_key FROM panel_nodes")
+	rows, err := db.Query("SELECT id,name,url FROM panel_nodes")
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +309,7 @@ func peers(db *sql.DB) ([]Peer, error) {
 	var result []Peer
 	for rows.Next() {
 		var p Peer
-		if err = rows.Scan(&p.ID, &p.Name, &p.URL, &p.Key); err != nil {
+		if err = rows.Scan(&p.ID, &p.Name, &p.URL); err != nil {
 			return nil, err
 		}
 		result = append(result, p)
@@ -414,9 +426,9 @@ func Transfer(ctx context.Context, s *store.Store, id string) error {
 	if err != nil {
 		return err
 	}
-	old := Peer{self.ID, self.Name, self.URL, os.Getenv("VPNPANEL_NODE_KEY")}
-	if _, err = old.Validate(); err != nil || len(old.Key) < 32 {
-		return errors.New("укажите URL и ключ текущего узла")
+	old := Peer{self.ID, self.Name, self.URL}
+	if _, err = old.Validate(); err != nil {
+		return errors.New("укажите URL текущего узла")
 	}
 	nodes, err := peers(s.DB)
 	if err != nil {
@@ -480,9 +492,6 @@ func handoff(ctx context.Context, s *store.Store, st State) (packet, error) {
 	}
 	for _, p := range nodes {
 		if p.ID != st.Pending.ID {
-			if p.Key == os.Getenv("VPNPANEL_NODE_KEY") {
-				return in, errors.New("используйте разные ключи узлов")
-			}
 			in.Peers = append(in.Peers, p)
 		}
 	}
@@ -490,7 +499,7 @@ func handoff(ctx context.Context, s *store.Store, st State) (packet, error) {
 	if err != nil {
 		return in, err
 	}
-	in.Peers = append(in.Peers, Peer{self.ID, self.Name, self.URL, os.Getenv("VPNPANEL_NODE_KEY")})
+	in.Peers = append(in.Peers, Peer{self.ID, self.Name, self.URL})
 	return in, nil
 }
 func complete(ctx context.Context, s *store.Store, st State) error {
@@ -631,7 +640,7 @@ func poll(ctx context.Context, s *store.Store, p Peer) {
 		return
 	}
 	var exists bool
-	if err = s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM panel_nodes WHERE id=? AND url=? AND api_key=?)", p.ID, p.URL, p.Key).Scan(&exists); err != nil || !exists {
+	if err = s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM panel_nodes WHERE id=? AND url=?)", p.ID, p.URL).Scan(&exists); err != nil || !exists {
 		return
 	}
 	if _, err = syncPeer(ctx, s, st, p, false); err != nil {

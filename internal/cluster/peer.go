@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"vpnpanel/internal/validation"
@@ -24,7 +23,6 @@ type Peer struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 	URL  string `json:"url"`
-	Key  string `json:"key,omitempty"`
 }
 
 func (p Peer) Validate() (*url.URL, error) {
@@ -37,9 +35,6 @@ func (p Peer) Validate() (*url.URL, error) {
 	loopback := net.ParseIP(u.Hostname()).IsLoopback()
 	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
 		return nil, errors.New("для удалённого узла нужен HTTPS или локальный SSH-туннель")
-	}
-	if (u.Scheme == "https" || p.Key != "") && (len(p.Key) < 32 || len(p.Key) > 256 || strings.ContainsAny(p.Key, " \t\r\n")) {
-		return nil, errors.New("нужен API-ключ длиной от 32 символов")
 	}
 	return u, nil
 }

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,7 +35,6 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 	self, _ := leader.Identity()
 	next, _ := target.Identity()
 	other, _ := offline.Identity()
-	t.Setenv("VPNPANEL_NODE_KEY", strings.Repeat("a", 32))
 	if err := leader.SetNodeURL(ctx, "https://old.example"); err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +51,8 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 		t.Cleanup(server.Close)
 		return server.URL
 	}
-	p := Peer{next.ID, "next", serve(target), strings.Repeat("b", 32)}
-	q := Peer{other.ID, "other", serve(offline), strings.Repeat("c", 32)}
+	p := Peer{next.ID, "next", serve(target)}
+	q := Peer{other.ID, "other", serve(offline)}
 	tx, err := leader.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +61,7 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, node := range []Peer{p, q} {
-		if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", node.ID, node.Name, node.URL, node.Key); err != nil {
+		if _, err = tx.Exec("INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?)", node.ID, node.Name, node.URL); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,8 +72,20 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := state(t, leader)
+	if _, err = syncPeer(ctx, leader, old, q, false); err == nil {
+		t.Fatal("unconfigured node accepted remote control")
+	}
+	if err = TrustLeader(offline.DB, old.LeaderPublic()); err != nil {
+		t.Fatal(err)
+	}
+	if err = TrustLeader(target.DB, old.LeaderPublic()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = syncPeer(ctx, leader, old, q, false); err != nil {
 		t.Fatal(err)
+	}
+	if err = TrustLeader(offline.DB, old.LeaderPublic()); err == nil {
+		t.Fatal("changed trust after joining")
 	}
 	if _, err = target.DB.Exec("INSERT INTO templates VALUES('local','Local','server','{}');INSERT INTO node_config VALUES(1,'local')"); err != nil {
 		t.Fatal(err)
@@ -108,7 +118,7 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 	}
 	var n int
 	if err = leader.DB.QueryRow("SELECT count(*) FROM panel_nodes").Scan(&n); err != nil || n != 0 {
-		t.Fatal("retained peer keys")
+		t.Fatal("retained peer registry")
 	}
 	if err = target.DB.QueryRow("SELECT count(*) FROM templates WHERE id='local'").Scan(&n); err != nil || n != 1 {
 		t.Fatal("lost local Xray template")
@@ -152,5 +162,42 @@ func TestSignatureBindsReceiverAndBody(t *testing.T) {
 	req.Body = http.NoBody
 	if Verify(req, "worker", pub) {
 		t.Fatal("accepted tampered body")
+	}
+}
+
+func TestFirstContactRequiresPinnedSigner(t *testing.T) {
+	node := newPanel(t)
+	self, _ := node.Identity()
+	makeLeader := func() State {
+		s := newPanel(t)
+		if err := InitLeader(s.DB, store.UUID()); err != nil {
+			t.Fatal(err)
+		}
+		return state(t, s)
+	}
+	leader, other := makeLeader(), makeLeader()
+	if err := TrustLeader(node.DB, "not a public key"); err == nil {
+		t.Fatal("invalid key accepted")
+	}
+	if err := TrustLeader(node.DB, leader.LeaderPublic()); err != nil {
+		t.Fatal(err)
+	}
+	pinned := state(t, node)
+	for _, signer := range []State{leader, other} {
+		req := httptest.NewRequest("GET", "/api/status", nil)
+		if err := signer.Sign(req, self.ID, "status"); err != nil {
+			t.Fatal(err)
+		}
+		if pinned.Authorized(req, self.ID) != (signer.LeaderPublic() == leader.LeaderPublic()) {
+			t.Fatal("unexpected status authorization")
+		}
+	}
+	in := packet{Chain: other.Chain}
+	req := httptest.NewRequest("POST", "/api/control", bytes.NewReader(serial(in)))
+	if err := other.Sign(req, self.ID, "control"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Receive(req, node, nil); err == nil || state(t, node).Role != "standalone" {
+		t.Fatal("accepted a different leader")
 	}
 }

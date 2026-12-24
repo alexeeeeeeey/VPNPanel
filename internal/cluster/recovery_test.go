@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +82,9 @@ func TestOwnerRestoreAndRejectPreviousLeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := state(t, head)
+	if err = TrustLeader(worker.DB, original.LeaderPublic()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = head.DB.Exec(`INSERT INTO subscription_settings VALUES(1,'{"public_url":"https://old.example/sub","title":"Restored"}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +102,8 @@ func TestOwnerRestoreAndRejectPreviousLeader(t *testing.T) {
 	}))
 	defer server.Close()
 	self, _ := worker.Identity()
-	peer := Peer{self.ID, "worker", server.URL, strings.Repeat("x", 32)}
-	if _, err = head.DB.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", peer.ID, peer.Name, peer.URL, peer.Key); err != nil {
+	peer := Peer{self.ID, "worker", server.URL}
+	if _, err = head.DB.Exec("INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?)", peer.ID, peer.Name, peer.URL); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = head.DB.Exec("INSERT INTO users(id,name,uuid,limited_uuid,sub_id) VALUES('u','Example','m','l','secret-sub')"); err != nil {

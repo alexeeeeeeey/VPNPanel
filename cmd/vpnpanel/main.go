@@ -45,6 +45,8 @@ func main() {
 	dbPath := flag.String("db", "data/panel.db", "SQLite database")
 	web := flag.String("web", "", "external frontend directory (default: embedded frontend)")
 	base := flag.String("base-path", "", "panel URL prefix")
+	leaderPublic := flag.Bool("leader-public", false, "initialize the leader if standalone and print its Ed25519 public key")
+	trust := flag.String("trust-leader", "", "trust this leader public key before joining")
 	export := flag.String("connection-url", "", "print a connection code for this URL and exit")
 	saveConnectionURL := flag.Bool("save-connection-url", false, "save the URL used to generate the connection code")
 	nodeName := flag.String("node-name", "", "node name for the connection code")
@@ -87,15 +89,54 @@ func main() {
 		}
 		identity.Name = *nodeName
 	}
-	if *export != "" {
-		code, err := cluster.ConnectionCode(identity.ID, identity.Name, strings.TrimRight(*export, "/"), prefix)
+	if *leaderPublic || *trust != "" || *export != "" {
+		if *leaderPublic && (*trust != "" || *export != "") {
+			log.Fatal("используйте -leader-public отдельно")
+		}
+		address := strings.TrimRight(*export, "/")
+		if *export != "" {
+			u, e := (cluster.Peer{ID: identity.ID, URL: address}).Validate()
+			if e != nil || u.Path != prefix {
+				log.Fatal("проверьте URL и базовый путь")
+			}
+		}
+		if *leaderPublic {
+			if err := cluster.InitLeader(s.DB, identity.ID); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if *trust != "" {
+			if err := cluster.TrustLeader(s.DB, *trust); err != nil {
+				log.Fatal(err)
+			}
+		}
+		st, err := cluster.Load(s.DB)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if *saveConnectionURL {
-			if err := s.SetNodeURL(ctx, strings.TrimRight(*export, "/")); err != nil {
+		if *leaderPublic {
+			fmt.Println(st.LeaderPublic())
+			return
+		}
+		if *saveConnectionURL && address != "" {
+			if err := s.SetNodeURL(ctx, address); err != nil {
 				log.Fatal(err)
 			}
+		}
+		if address == "" {
+			address = identity.URL
+		}
+		if st.Role == "leader" {
+			fmt.Println("Публичный ключ головной панели:", st.LeaderPublic())
+			return
+		}
+		if st.LeaderPublic() == "" && *saveConnectionURL {
+			fmt.Println("Привязка не настроена. Откройте раздел «Серверы».")
+			return
+		}
+		code, err := st.ConnectionCode(cluster.Peer{ID: identity.ID, Name: identity.Name, URL: address}, prefix)
+		if err != nil {
+			log.Fatal(err)
 		}
 		fmt.Println(code)
 		return

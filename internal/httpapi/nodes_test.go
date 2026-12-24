@@ -26,7 +26,7 @@ func TestNodeProxyRoutesOnlyPanelOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.DB.Close() })
-	if _, err := s.DB.Exec("INSERT INTO panel_nodes(id,name,url,api_key) VALUES(?,?,?,?)", "test", "Test node", remote.URL, strings.Repeat("x", 32)); err != nil {
+	if _, err := s.DB.Exec("INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?)", "test", "Test node", remote.URL); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.DB.Begin()
@@ -64,11 +64,13 @@ func TestNodeProxyRoutesOnlyPanelOperations(t *testing.T) {
 
 func TestNodeInventoryAndScopedAccess(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-Control-Signature") == "" {
+			t.Error("expected signed status probe without bearer")
+		}
 		_, _ = w.Write([]byte(`{"node_id":"fa6bd25b-5ec7-4a04-afb3-e02cd943e980"}`))
 	}))
 	t.Cleanup(remote.Close)
-	key := strings.Repeat("k", 32)
-	t.Setenv("VPNPANEL_NODE_KEY", strings.Repeat("h", 32))
+
 	t.Setenv("VPNPANEL_MTLS_PROXY_KEY", strings.Repeat("a", 64))
 	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
 	if err != nil {
@@ -99,15 +101,25 @@ func TestNodeInventoryAndScopedAccess(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	call("GET", "/panel/node-api/status", "", "", 401)
-	call("GET", "/panel/node-api/status", "", "peer", 200)
+	call("GET", "/panel/node-api/status", "", "", 403)
+	call("GET", "/panel/node-api/status", "", "peer", 403)
 	call("GET", "/panel/api/nodes", "", "peer", 404)
-	created := call("POST", "/panel/api/nodes", `{"name":"peer-1","url":"https://node.example/panel","key":"`+key+`"}`, "admin", 200)
+	call("POST", "/panel/api/nodes/local/leader", "", "admin", 200)
+	st, err := cluster.Load(s.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := cluster.Peer{ID: "fa6bd25b-5ec7-4a04-afb3-e02cd943e980", Name: "peer-1", URL: remote.URL + "/panel"}
+	code, err := st.ConnectionCode(peer, "/panel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := call("POST", "/panel/api/nodes", `{"code":"`+code+`"}`, "admin", 200)
 	var record struct{ ID string }
 	if json.Unmarshal([]byte(created), &record) != nil || len(record.ID) != 36 {
 		t.Fatal("expected UUID for node connection")
 	}
-	if data := call("GET", "/panel/api/nodes", "", "admin", 200); !strings.Contains(data, "peer-1") || strings.Contains(data, key) {
+	if data := call("GET", "/panel/api/nodes", "", "admin", 200); !strings.Contains(data, "peer-1") || !strings.Contains(data, st.LeaderPublic()) {
 		t.Fatal("invalid node inventory response")
 	}
 	path := "/panel/api/nodes/" + record.ID

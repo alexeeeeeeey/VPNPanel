@@ -46,7 +46,7 @@ func controlAccess(s *store.Store) func(http.Handler) http.Handler {
 				return
 			}
 			if remote {
-				if path != "/api/control" && path != "/api/status" {
+				if path != "/api/control" {
 					self, err := s.Identity()
 					if err != nil || !st.Authorized(r, self.ID) || write && !cluster.Remember(s.DB, r) {
 						httpx.Fail(w, 403, "Нужна подпись головного узла")

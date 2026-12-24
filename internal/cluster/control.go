@@ -29,6 +29,7 @@ type appointment struct {
 	Signature []byte
 }
 type State struct {
+	Trusted    ed25519.PublicKey `json:",omitempty"`
 	Protection Protection
 	Role       string
 	Private    ed25519.PrivateKey
@@ -59,13 +60,14 @@ func (s State) save(tx *sql.Tx) error {
 }
 func Lead(tx *sql.Tx, id string) error {
 	var role string
-	if err := tx.QueryRow("SELECT role FROM control").Scan(&role); err != nil {
+	var pinned bool
+	if err := tx.QueryRow("SELECT role,json_extract(state,'$.Trusted') IS NOT NULL FROM control").Scan(&role, &pinned); err != nil {
 		return err
 	}
 	if role == "leader" {
 		return nil
 	}
-	if role != "standalone" {
+	if pinned || role != "standalone" {
 		return errors.New("already joined")
 	}
 	pub, priv, err := ed25519.GenerateKey(nil)
@@ -141,6 +143,9 @@ func Verify(r *http.Request, id string, key ed25519.PublicKey) bool {
 	return err == nil && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, message(id, r.Method, strings.TrimPrefix(r.URL.Path, "/api/"), stamp, raw), sig)
 }
 func (s State) Authorized(r *http.Request, id string) bool {
+	if s.Role == "standalone" {
+		return r.URL.Path == "/api/status" && Verify(r, id, s.Trusted)
+	}
 	return s.Role == "worker" && len(s.Chain) > 0 && Verify(r, id, s.Chain[len(s.Chain)-1].Public)
 }
 

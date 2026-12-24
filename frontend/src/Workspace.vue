@@ -35,6 +35,8 @@ const role = ref('')
 const readOnly = computed(() => role.value === 'worker' || role.value === 'transferring')
 const nodes = ref(['local'])
 const inventoryItems = ref<{ id: string; name: string; url: string; managed: boolean }[]>([])
+const leaderPublic = ref('')
+const connection = ref('')
 const selfNode = ref({ id: '', name: 'Этот узел', url: '' })
 const trafficNodes = computed(() => [selfNode.value, ...inventoryItems.value].filter(node => node.id))
 const selectedNode = ref(localStorage.getItem('vpnpanel.node') || 'local')
@@ -276,8 +278,10 @@ async function deleteUser(u: User) {
 }
 async function refreshInventory() {
   try {
-    const inventory = await api<{ role: string; nodes: string[]; items: typeof inventoryItems.value; self: typeof selfNode.value; error: string }>('/nodes')
+    const inventory = await api<{ role: string; leader_public: string; connection: string; nodes: string[]; items: typeof inventoryItems.value; self: typeof selfNode.value; error: string }>('/nodes')
     role.value = inventory.role
+    leaderPublic.value = inventory.leader_public
+    connection.value = inventory.connection
     nodes.value = inventory.nodes
     inventoryItems.value = inventory.items ?? []
     selfNode.value = inventory.self
@@ -346,7 +350,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         <Notice :text="error" error /><Notice :text="notice" />
         <NodeLogs v-if="tab === 'logs' && loaded" :key="selectedNode" :node="selectedNode" />
         <Subscriptions v-if="tab === 'subscriptions'" :users="users.filter(u => !isExpired(u))" />
-        <Servers v-if="tab === 'servers'" :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
+        <Servers v-if="tab === 'servers'" :role="role" :leader-public="leaderPublic" :connection="connection" :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
         <template v-if="tab === 'overview'">
           <section class="panel card node-summary">
             <div class="section-header">
