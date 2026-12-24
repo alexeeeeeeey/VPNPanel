@@ -25,9 +25,9 @@ vpnpanel recovery keygen
 Для стандартной установки откройте оболочку root через `sudo -i` и определите функцию в текущей оболочке на каждом нужном сервере. Выполняйте команды в отдельном каталоге, доступном пользователю службы для чтения и записи. Файлы входных данных тоже должны быть доступны ему.
 
 ```sh
-sudo install -d -m 700 -o vpnpanel -g vpnpanel /var/lib/vpnpanel/recovery
+sudo install -d -m 700 -o root -g root /var/lib/vpnpanel/recovery
 cd /var/lib/vpnpanel/recovery
-recovery() { sudo -u vpnpanel /opt/vpnpanel/vpnpanel recovery "$@"; }
+recovery() { /opt/vpnpanel/vpnpanel recovery "$@"; }
 ```
 
 Путь по умолчанию составляет `/var/lib/vpnpanel/panel.db`. Для другой базы добавьте после подкоманды `-db /путь/к/panel.db`. Команды не перезаписывают файлы вывода. Используйте `-out` для другого имени.

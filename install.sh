@@ -15,13 +15,13 @@ fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
 
 dependencies() {
     local tool
-    for tool in curl unzip openssl sha256sum useradd flock; do
+    for tool in curl unzip openssl sha256sum flock; do
         command -v "$tool" >/dev/null && continue
         if command -v apt-get >/dev/null; then
             apt-get update
-            DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl unzip openssl coreutils passwd util-linux
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl unzip openssl coreutils util-linux
         elif command -v dnf >/dev/null || command -v yum >/dev/null; then
-            "$(command -v dnf || command -v yum)" install -y ca-certificates curl unzip openssl coreutils shadow-utils util-linux
+            "$(command -v dnf || command -v yum)" install -y ca-certificates curl unzip openssl coreutils util-linux
         else
             fail "Не найдена команда $tool. Установите зависимости из docs/deployment.md."
         fi
@@ -104,9 +104,7 @@ read_settings() {
     database=$(setting VPNPANEL_DB "$DATA/panel.db")
     xray=$(setting VPNPANEL_XRAY "$CORE/xray")
     api=$(setting VPNPANEL_XRAY_API 127.0.0.1:10085)
-    origin=""
-    if [[ -f $CONF/public-origin ]]; then origin=$(cat "$CONF/public-origin"); fi
-    origin=$(setting VPNPANEL_PUBLIC_ORIGIN "$origin")
+    origin=$(setting VPNPANEL_PUBLIC_ORIGIN "")
     [[ $database =~ ^/[a-zA-Z0-9_./-]+$ ]] || fail 'Нужен абсолютный путь VPNPANEL_DB.'
     [[ $xray == "$CORE/xray" || -z $xray ]] || fail "VPNPANEL_XRAY должен быть пустым или $CORE/xray."
     if [[ -z $xray ]]; then api=''; fi
@@ -176,12 +174,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=vpnpanel
-Group=vpnpanel
+User=root
+Group=root
 WorkingDirectory=/var/lib/vpnpanel
 EnvironmentFile=/etc/vpnpanel/panel.env
 ExecStart=/opt/vpnpanel/vpnpanel -listen=${VPNPANEL_LISTEN} -db=${VPNPANEL_DB} -base-path=${VPNPANEL_BASE_PATH} -xray=${VPNPANEL_XRAY} -xray-api=${VPNPANEL_XRAY_API}
-AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30
@@ -279,13 +276,10 @@ main() {
     if cmp -s "$work/unit" "$UNIT"; then
         managed=1
     elif [[ -e $UNIT ]]; then
-        sed '/^AmbientCapabilities=/d; s|^ExecStart=.*|ExecStart=/opt/vpnpanel/vpnpanel -db /var/lib/vpnpanel/panel.db -listen 127.0.0.1:8090 -base-path "/panel" -xray "/usr/local/bin/xray" -xray-api "127.0.0.1:10085"|' "$work/unit" |
-            cmp -s - "$UNIT" || fail "Нестандартная служба $UNIT. Перенесите её параметры в panel.env по docs/deployment.md."
+        fail "Нестандартная служба $UNIT. Проверьте конфигурацию по docs/deployment.md."
     fi
     for dropin in "$UNIT.d/"*.conf; do
-        [[ -e $dropin ]] || continue
-        [[ $dropin == "$UNIT.d/bind-low-ports.conf" ]] || fail "Проверьте настройки $dropin."
-        printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n' | cmp -s - "$dropin" || fail "Изменён $dropin."
+        [[ ! -e $dropin ]] || fail "Проверьте настройки $dropin."
     done
     if [[ -n $xray && ( -e $CORE || -L $CORE ) ]]; then
         [[ $managed == 1 && -d $CORE && ! -L $CORE ]] || fail "Каталог $CORE уже занят."
@@ -313,27 +307,20 @@ main() {
         download_core
     fi
 
-    if ! id vpnpanel >/dev/null 2>&1; then
-        useradd --system --user-group --home-dir "$DATA" --shell /usr/sbin/nologin vpnpanel
-    fi
-    install -d -o vpnpanel -g vpnpanel -m 755 "$BIN"
-    install -d -o vpnpanel -g vpnpanel -m 700 "$DATA"
+    install -d -o root -g root -m 755 "$BIN"
+    install -d -o root -g root -m 700 "$DATA"
     install -d -m 755 "$CONF"
     if systemctl is-active --quiet "$SERVICE"; then was_active=1; fi
     stopping=1
     if [[ -f $UNIT ]]; then systemctl stop "$SERVICE"; fi
     if ((!update_only)); then
         "$work/vpnpanel" -check-install -listen="$listen" -xray-api="$api" -base-path="$prefix" -connection-url="$origin$prefix"
-        install -d -o root -g vpnpanel -m 750 "$CONF/access"
-        chown root:vpnpanel "$work/proxy"
-        chmod 640 "$work/proxy"
-        chown vpnpanel:vpnpanel "$work/vpnpanel"
+        install -d -o root -g root -m 700 "$CONF/access"
+        chmod 600 "$work/proxy" "$work/headers"
         replace "$work/proxy" "$CONF/access/proxy.key"
         replace "$work/headers" "$CONF/access/cli.headers"
         replace "$work/env" "$ENV_FILE"
-        if [[ -f $CONF/public-origin ]]; then replace '' "$CONF/public-origin"; fi
         replace "$work/unit" "$UNIT"
-        if [[ -f $UNIT.d/bind-low-ports.conf ]]; then replace '' "$UNIT.d/bind-low-ports.conf"; fi
         replace "$work/vpnpanel" "$BIN/vpnpanel"
         replace "$work/vpnpanelctl" "$BIN/vpnpanelctl"
         ln -s "$BIN/vpnpanelctl" "$work/cli"
@@ -349,7 +336,7 @@ main() {
         return
     fi
     local code
-    code=$(systemd-run --quiet --wait --pipe --collect --uid=vpnpanel \
+    code=$(systemd-run --quiet --wait --pipe --collect --uid=root \
         --property="EnvironmentFile=$ENV_FILE" --property="WorkingDirectory=$DATA" --property=UMask=0077 \
         "$BIN/vpnpanel" -db="$database" -base-path="$prefix" -connection-url="$origin$prefix" -save-connection-url -trust-leader="$leader_public")
     [[ -n $code ]] || fail 'Не удалось создать строку подключения.'
