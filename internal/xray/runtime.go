@@ -66,6 +66,7 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 	var exited chan error
 	var activeHash [32]byte
 	var activePath string
+	var activeBody []byte
 	stop := func() {
 		if process != nil {
 			collector.pollMu.Lock()
@@ -123,6 +124,10 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 					stop()
 					status.State = "error"
 					status.Error = err.Error()
+				} else if process != nil && applyUsers(ctx, binary, collector.Address(), activeBody, body) {
+					_ = os.Remove(activePath)
+					activePath, activeHash, activeBody = path, hash, body
+					status.State = "running"
 				} else {
 					previousPath := activePath
 					stop()
@@ -147,7 +152,7 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 						exited = make(chan error, 1)
 						done := exited
 						go func() { done <- command.Wait() }()
-						activePath, activeHash = path, hash
+						activePath, activeHash, activeBody = path, hash, body
 						status.State = "running"
 						if previousPath != "" {
 							_ = os.Remove(previousPath)

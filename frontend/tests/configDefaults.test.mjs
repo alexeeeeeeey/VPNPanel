@@ -30,6 +30,7 @@ test('SelfSNI defaults pair the public VLESS endpoint and keep the API on the se
   assert.equal(outbound.streamSettings.realitySettings.serverName, 'SNI_DOMAIN')
   assert.equal(outbound.streamSettings.realitySettings.shortId, 'SHORT_ID')
   assert.ok(server.api.services.includes('StatsService'))
+  assert.ok(server.api.services.includes('HandlerService'))
   assert.ok(server.policy.levels[0].statsUserOnline)
   assert.ok(server.policy.levels[0].statsUserUplink)
   assert.ok(server.policy.levels[0].statsUserDownlink)

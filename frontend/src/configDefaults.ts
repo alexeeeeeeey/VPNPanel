@@ -13,7 +13,7 @@ export const geoBase = 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases
 
 export function statsConfig(address: string) {
   return {
-    api: { tag: 'api', listen: address || '127.0.0.1:10085', services: ['StatsService'] },
+    api: { tag: 'api', listen: address || '127.0.0.1:10085', services: ['StatsService', 'HandlerService'] },
     stats: {},
     policy: { levels: { '0': { statsUserUplink: true, statsUserDownlink: true, statsUserOnline: true } } },
   }
