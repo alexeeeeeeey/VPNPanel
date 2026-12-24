@@ -554,6 +554,7 @@ func complete(ctx context.Context, s *store.Store, st State) error {
 func Run(ctx context.Context, s *store.Store) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	var nextCleanup time.Time
 	queues := map[Peer]chan struct{}{}
 	var workers sync.WaitGroup
 	defer func() {
@@ -570,7 +571,14 @@ func Run(ctx context.Context, s *store.Store) {
 		case <-ticker.C:
 		case <-s.Wake:
 		}
-		if err := s.PublishTraffic(ctx, time.Now()); err != nil {
+		now := time.Now()
+		if !now.Before(nextCleanup) {
+			if err := s.PruneActivity(ctx, now); err != nil {
+				log.Printf("activity cleanup: %v", err)
+			}
+			nextCleanup = now.Add(time.Hour)
+		}
+		if err := s.PublishTraffic(ctx, now); err != nil {
 			log.Printf("traffic: %v", err)
 		}
 		st, err := Load(s.DB)

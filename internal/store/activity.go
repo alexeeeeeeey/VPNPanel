@@ -41,8 +41,30 @@ id TEXT PRIMARY KEY,node_id TEXT NOT NULL,user_id TEXT NOT NULL,hwid TEXT NOT NU
 user_agent TEXT NOT NULL,device_os TEXT NOT NULL,os_version TEXT NOT NULL,model TEXT NOT NULL,
 app_version TEXT NOT NULL,locale TEXT NOT NULL,ip TEXT NOT NULL,
 first_seen_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL,request_count INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS subscription_devices_user ON subscription_devices(user_id);`)
+CREATE INDEX IF NOT EXISTS subscription_devices_user ON subscription_devices(user_id);
+CREATE INDEX IF NOT EXISTS recent_ips ON xray_ips(node_id,user_id,last_seen_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS recent_devices ON subscription_devices(node_id,user_id,last_seen_at DESC,id DESC);
+CREATE TRIGGER IF NOT EXISTS limit_devices AFTER INSERT ON subscription_devices BEGIN
+ DELETE FROM subscription_devices WHERE id IN (
+ SELECT id FROM subscription_devices WHERE node_id=NEW.node_id AND user_id=NEW.user_id
+ ORDER BY last_seen_at DESC,id DESC LIMIT -1 OFFSET 50);
+END;
+CREATE TRIGGER IF NOT EXISTS limit_ips AFTER INSERT ON xray_ips BEGIN
+ DELETE FROM xray_ips WHERE id IN (
+ SELECT id FROM xray_ips WHERE node_id=NEW.node_id AND user_id=NEW.user_id
+ ORDER BY last_seen_at DESC,id DESC LIMIT -1 OFFSET 100);
+END;`)
 	return err
+}
+
+func (s *Store) PruneActivity(ctx context.Context, now time.Time) error {
+	cutoff := now.Add(-30 * 24 * time.Hour).Unix()
+	for _, table := range []string{"xray_ips", "subscription_devices"} {
+		if _, err := s.DB.ExecContext(ctx, "DELETE FROM "+table+" WHERE last_seen_at < ?", cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type TrafficDelta struct {
