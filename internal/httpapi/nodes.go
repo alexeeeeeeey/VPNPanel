@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"vpnpanel/internal/buildinfo"
 	"vpnpanel/internal/cluster"
 	"vpnpanel/internal/httpx"
 	"vpnpanel/internal/store"
@@ -25,7 +26,8 @@ import (
 func mountNodes(r chi.Router, db *sql.DB) {
 	r.Get("/nodes", func(w http.ResponseWriter, req *http.Request) {
 		all := map[string]cluster.Peer{}
-		rows, err := db.QueryContext(req.Context(), "SELECT id,name,url FROM panel_nodes")
+		pending := map[string]bool{}
+		rows, err := db.QueryContext(req.Context(), `SELECT p.id,p.name,p.url,u.id IS NOT NULL FROM panel_nodes p LEFT JOIN node_updates u ON p.id=u.id AND u.version=?`, buildinfo.Version)
 		if err != nil {
 			httpx.Fail(w, 500, "Не удалось загрузить серверы")
 			return
@@ -33,11 +35,13 @@ func mountNodes(r chi.Router, db *sql.DB) {
 		defer rows.Close()
 		for rows.Next() {
 			var p cluster.Peer
-			if err := rows.Scan(&p.ID, &p.Name, &p.URL); err != nil {
+			var updating bool
+			if err := rows.Scan(&p.ID, &p.Name, &p.URL, &updating); err != nil {
 				httpx.Fail(w, 500, "Не удалось загрузить серверы")
 				return
 			}
 			all[p.ID] = p
+			pending[p.ID] = updating
 		}
 		if rows.Err() != nil {
 			httpx.Fail(w, 500, "Не удалось загрузить серверы")
@@ -65,7 +69,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 			var issue string
 			var metrics string
 			_ = db.QueryRow("SELECT checked,error,json_remove(metrics,'$.archive') FROM node_sync WHERE id=?", id).Scan(&checked, &issue, &metrics)
-			items = append(items, map[string]any{"id": id, "name": all[id].Name, "url": all[id].URL, "managed": true, "checked": checked, "sync_error": issue, "metrics": json.RawMessage(orNull(metrics))})
+			items = append(items, map[string]any{"id": id, "name": all[id].Name, "url": all[id].URL, "managed": true, "update_pending": pending[id], "checked": checked, "sync_error": issue, "metrics": json.RawMessage(orNull(metrics))})
 		}
 		var code string
 		if st.Role != "leader" && self.URL != "" && st.LeaderPublic() != "" {

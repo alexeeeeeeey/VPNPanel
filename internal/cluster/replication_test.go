@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"vpnpanel/internal/buildinfo"
 	"vpnpanel/internal/store"
 	"vpnpanel/internal/subscription"
 )
@@ -228,4 +229,57 @@ func TestFirstContactRequiresPinnedSigner(t *testing.T) {
 	if _, err := Receive(req, node, nil); err == nil || state(t, node).Role != "standalone" {
 		t.Fatal("accepted a different leader")
 	}
+}
+
+func TestUpdateDeliveredOnlyAfterLeaderRestartUntilAcknowledged(t *testing.T) {
+	leader, worker := newPanel(t), newPanel(t)
+	self, _ := leader.Identity()
+	node, _ := worker.Identity()
+	if err := InitLeader(leader.DB, self.ID); err != nil {
+		t.Fatal(err)
+	}
+	st := state(t, leader)
+	if err := TrustLeader(worker.DB, st.LeaderPublic()); err != nil {
+		t.Fatal(err)
+	}
+	delivered := make(chan string, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = "/api/control"
+		out, err := Receive(r, worker, nil)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		delivered <- out.UpdateTo
+		out.Metrics, _ = json.Marshal(map[string]string{"version": buildinfo.Version})
+		json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(server.Close)
+	peer := Peer{node.ID, "node", server.URL}
+	if _, err := leader.DB.Exec("INSERT INTO panel_nodes(id,name,url) VALUES(?,?,?)", peer.ID, peer.Name, peer.URL); err != nil {
+		t.Fatal(err)
+	}
+	sync := func(want string) {
+		t.Helper()
+		if _, err := syncPeer(t.Context(), leader, st, peer, false); err != nil {
+			t.Fatal(err)
+		}
+		if len(delivered) == 0 {
+			t.Fatal("no control packet")
+		}
+		for len(delivered) != 0 {
+			if got := <-delivered; got != want {
+				t.Fatalf("received version %q, want %q", got, want)
+			}
+		}
+	}
+	if _, err := leader.DB.Exec("INSERT INTO node_updates(id,version) VALUES(?, 'v999.0.0')", peer.ID); err != nil {
+		t.Fatal(err)
+	}
+	sync("")
+	if _, err := leader.DB.Exec("UPDATE node_updates SET version=?", buildinfo.Version); err != nil {
+		t.Fatal(err)
+	}
+	sync(buildinfo.Version)
+	sync("")
 }

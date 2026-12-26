@@ -25,10 +25,17 @@ type release struct {
 	Assets     []asset `json:"assets"`
 }
 
-func (m *Manager) latest(ctx context.Context) (release, error) {
+func (m *Manager) release(ctx context.Context, target string) (release, error) {
 	query, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(query, http.MethodGet, latestURL, nil)
+	endpoint := latestURL
+	if target != "" {
+		endpoint = releasesURL + "tags/" + url.PathEscape(target)
+	}
+	req, err := http.NewRequestWithContext(query, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return release{}, err
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "VPNPanel")
 	response, err := m.client.Do(req)
@@ -36,7 +43,7 @@ func (m *Manager) latest(ctx context.Context) (release, error) {
 		return release{}, fmt.Errorf("не удалось проверить релизы: %w", err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
+	if response.StatusCode == http.StatusNotFound && target == "" {
 		return release{}, nil
 	}
 	if response.StatusCode != http.StatusOK {
@@ -45,6 +52,9 @@ func (m *Manager) latest(ctx context.Context) (release, error) {
 	var r release
 	if err = json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&r); err != nil {
 		return release{}, err
+	}
+	if target != "" && r.Tag != target {
+		return release{}, errors.New("версия релиза не совпадает с запрошенной")
 	}
 	if r.Draft || r.Prerelease || !stable(r.Tag) {
 		return release{}, errors.New("релиз не является стабильной версией SemVer")

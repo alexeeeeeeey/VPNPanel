@@ -201,7 +201,12 @@ func main() {
 	})
 	workers.Go(func() { collector.Run(ctx, s) })
 	workers.Go(func() { cluster.Run(ctx, s) })
-	workers.Go(func() { updater.Run(ctx) })
+	workers.Go(func() {
+		updater.Run(ctx, func() bool {
+			state, err := cluster.Load(s.DB)
+			return err == nil && state.Role == "leader"
+		})
+	})
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           handler,

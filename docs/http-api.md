@@ -31,7 +31,9 @@
 | `GET /settings` | Адрес слушателя панели, базовый путь и адрес API Xray из параметров запуска |
 | `GET /status` | Метрики, идентичность, версия панели, состояние Xray и счётчик провайдера |
 | `GET /provider-quota`, `PUT /provider-quota` | Прочитать и настроить [лимит узла](metrics.md) |
-| `GET /update`, `GET /update-status`, `POST /update` | Проверка релиза, чтение состояния и запуск установки |
+| `GET /update-status` | Текущая версия, доступный релиз, ход установки и ошибка |
+| `GET /update` | Проверить релиз на GitHub. Только головная панель |
+| `POST /update` | Установить на кластер версию из тела `{"version":"v1.2.3"}`. Только головная панель. Принимает проверенный релиз или текущую версию для отстающих узлов. Ответ `202` подтверждает постановку в очередь |
 | `POST /nodes/{id}/promote` | Начать передачу управления, HTTP 202 после сохранения пакета или 504 при тайм-ауте подготовки |
 
 Форматы полей и поведение описаны у компонентов: [пользователи](users.md), [шаблоны](templates.md), [Xray](xray.md), [подписки](subscriptions.md), [узлы](nodes.md), [обновления](updates.md) и [репликация](replication.md).
@@ -64,8 +66,8 @@ Middleware проверяет метод и путь, подставляет `X-
 
 | Метод | Разрешённые пути |
 | --- | --- |
-| GET | `status`, `state`, `update`, `update-status`, `xray-config`, `runtime`, `logs`, `provider-quota` |
-| POST | `control`, `render`, `update` |
+| GET | `status`, `state`, `update-status`, `xray-config`, `runtime`, `logs`, `provider-quota` |
+| POST | `control`, `render` |
 | PUT | `xray-config`, `runtime`, `provider-quota` |
 
 Кроме `control`, этот список применяется к прокси `/api/nodes/{id}/{endpoint}`. Прокси убирает cookie и входящий Authorization браузера и передаёт подпись головной панели. Статус доступности в интерфейсе зависит от ответа этого маршрута. Запросы выдачи подписок обслуживаются [отдельным HTTP-сервером](subscriptions.md).

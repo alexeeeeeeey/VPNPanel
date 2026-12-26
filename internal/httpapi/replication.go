@@ -33,7 +33,7 @@ func controlAccess(s *store.Store) func(http.Handler) http.Handler {
 				defer cancel()
 				r = r.WithContext(ctx)
 			}
-			if path == "/api/control" || write && strings.HasPrefix(path, "/api/nodes") {
+			if path == "/api/control" || write && (path == "/api/update" || strings.HasPrefix(path, "/api/nodes")) {
 				s.Control.Lock()
 				defer s.Control.Unlock()
 			} else {
@@ -43,6 +43,10 @@ func controlAccess(s *store.Store) func(http.Handler) http.Handler {
 			st, err := cluster.Load(s.DB)
 			if err != nil {
 				httpx.Fail(w, 500, "Ошибка чтения роли")
+				return
+			}
+			if path == "/api/update" && (remote || st.Role != "leader") {
+				httpx.Fail(w, 403, "Обновления доступны только на головной панели")
 				return
 			}
 			if remote {
@@ -73,6 +77,7 @@ func mountControl(r chi.Router, d Dependencies) {
 			httpx.Fail(w, 409, err.Error())
 			return
 		}
+		d.Updater.Follow(d.Context, out.UpdateTo)
 		metrics := d.Sample()
 		delete(metrics, "history")
 		metrics["runtime"] = d.Runtime.Status()

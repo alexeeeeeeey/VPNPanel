@@ -39,7 +39,7 @@ func fixture(t *testing.T, version string, validChecksum bool) (*Manager, string
 	m.client = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.String() {
-		case latestURL:
+		case latestURL, releasesURL + "tags/v1.1.0":
 			body = string(raw)
 		case base + "SHA256SUMS":
 			body = fmt.Sprintf("%s  vpnpanel-linux-amd64\n", digest)
@@ -64,9 +64,24 @@ func fixture(t *testing.T, version string, validChecksum bool) (*Manager, string
 	return m, executable
 }
 
+func installChecked(ctx context.Context, m *Manager) error {
+	state, err := m.Check(ctx)
+	if err != nil || !state.Available {
+		return err
+	}
+	if err := m.Start(ctx, state.Latest, func() error { return nil }); err != nil {
+		return err
+	}
+	m.Wait()
+	if msg := m.Status().Error; msg != "" {
+		return fmt.Errorf("install: %s", msg)
+	}
+	return nil
+}
+
 func TestInstallVerifiesAndReplacesBinary(t *testing.T) {
 	m, executable := fixture(t, "v1.0.0", true)
-	if err := m.Install(t.Context()); err != nil {
+	if err := installChecked(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(executable)
@@ -81,7 +96,7 @@ func TestInstallVerifiesAndReplacesBinary(t *testing.T) {
 	if !m.Status().Updating {
 		t.Fatal("installation must stay locked until restart")
 	}
-	if err := m.Start(t.Context()); err == nil {
+	if err := m.Start(t.Context(), "v1.1.0", func() error { return nil }); err == nil {
 		t.Fatal("duplicate installation accepted")
 	}
 }
@@ -92,7 +107,7 @@ func TestFailedVerificationPreservesRunningBinary(t *testing.T) {
 			if failure == "version" {
 				m.verify = func(context.Context, string, string) error { return fmt.Errorf("invalid executable") }
 			}
-			if err := m.Install(t.Context()); err == nil {
+			if err := installChecked(t.Context(), m); err == nil {
 				t.Fatal("invalid release installed")
 			}
 			data, _ := os.ReadFile(executable)
@@ -113,7 +128,7 @@ func TestFailedVerificationPreservesRunningBinary(t *testing.T) {
 func TestNoDowngrade(t *testing.T) {
 	for _, version := range []string{"v1.1.0", "v2.0.0"} {
 		m, executable := fixture(t, version, true)
-		if err := m.Install(t.Context()); err != nil {
+		if err := installChecked(t.Context(), m); err != nil {
 			t.Fatal(err)
 		}
 		data, _ := os.ReadFile(executable)
@@ -186,7 +201,7 @@ func TestCancellationPreservesRunningBinary(t *testing.T) {
 		cancel()
 		return nil
 	}
-	if err := m.Install(ctx); err == nil {
+	if err := installChecked(ctx, m); err == nil {
 		t.Fatal("cancelled installation completed")
 	}
 	data, _ := os.ReadFile(executable)
@@ -196,5 +211,81 @@ func TestCancellationPreservesRunningBinary(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Dir(executable))
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("temporary update not cleaned up: %v, %v", entries, err)
+	}
+}
+
+func TestScheduledCheckOnlyDiscoversReleasesOnLeader(t *testing.T) {
+	m, executable := fixture(t, "v1.0.0", true)
+	transport := m.client.Transport
+	requests := 0
+	m.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		return transport.RoundTrip(r)
+	})
+	m.checkIfDue(t.Context(), func() bool { return false })
+	if requests != 0 {
+		t.Fatal("worker contacted GitHub")
+	}
+	for range 2 {
+		m.checkIfDue(t.Context(), func() bool { return true })
+	}
+	m.Wait()
+	data, err := os.ReadFile(executable)
+	if err != nil || string(data) != "old binary" || requests != 1 || !m.Status().Available || m.Status().Updating {
+		t.Fatalf("scheduled check: requests=%d state=%+v binary=%q err=%v", requests, m.Status(), data, err)
+	}
+}
+
+func TestStartRequiresCheckedVersionAndDurableQueue(t *testing.T) {
+	m, _ := fixture(t, "v1.0.0", true)
+	if _, err := m.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(t.Context(), "v1.2.0", func() error {
+		t.Fatal("queued unchecked version")
+		return nil
+	}); err == nil {
+		t.Fatal("accepted unchecked version")
+	}
+	if err := m.Start(t.Context(), "v1.1.0", func() error { return io.ErrClosedPipe }); err != io.ErrClosedPipe || m.Status().Updating {
+		t.Fatalf("failed queue allowed installation: %v %+v", err, m.Status())
+	}
+}
+
+func TestWorkerInstallsOnlyRequestedTagAndThrottlesFailures(t *testing.T) {
+	for _, valid := range []bool{false, true} {
+		m, _ := fixture(t, "v1.0.0", valid)
+		transport := m.client.Transport
+		requests := 0
+		m.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+			requests++
+			if r.URL.String() == latestURL {
+				t.Error("worker asked for latest release")
+			}
+			return transport.RoundTrip(r)
+		})
+		for _, target := range []string{"", "v0.9.0", "v1.0.0", "v1.1.0-rc.1"} {
+			m.Follow(t.Context(), target)
+		}
+		m.Wait()
+		if requests != 0 {
+			t.Fatal("worker downloaded a disallowed release")
+		}
+		for range 2 {
+			m.Follow(t.Context(), "v1.1.0")
+			m.Wait()
+		}
+		status := m.Status()
+		if requests != 3 || status.Updating != valid || (status.Error == "") != valid || (len(m.Restart()) == 1) != valid {
+			t.Fatalf("valid=%t requests=%d status=%+v", valid, requests, status)
+		}
+	}
+}
+
+func TestReached(t *testing.T) {
+	for current, want := range map[string]bool{"": false, "bad": false, "v1.2.0-rc.1": false, "1.2.0": true, "v1.10.0": true} {
+		if Reached(current, "v1.2.0") != want {
+			t.Errorf("unexpected acknowledgement for %q", current)
+		}
 	}
 }

@@ -28,7 +28,7 @@ const configUsers = ref<User[]>([])
 const role = ref('')
 const readOnly = computed(() => role.value === 'worker' || role.value === 'transferring')
 const nodes = ref(['local'])
-const inventoryItems = ref<{ id: string; name: string; url: string; managed: boolean }[]>([])
+const inventoryItems = ref<{ id: string; name: string; url: string; managed: boolean; update_pending: boolean }[]>([])
 const leaderPublic = ref('')
 const connection = ref('')
 const selfNode = ref({ id: '', name: 'Этот узел', url: '' })
@@ -61,32 +61,66 @@ const online = computed(() => nodeStates.value[selectedNode.value]?.online)
 const checkingUpdate = ref(false)
 type UpdateStatus = { current: string; latest: string; available: boolean; installable: boolean; updating: boolean; error: string; last_checked: number }
 const updates = ref<Record<string, UpdateStatus>>({})
-const selectedUpdate = computed(() => updates.value[selectedNode.value])
+const leaderUpdate = computed(() => updates.value.local)
+const startingUpdate = ref(false)
+const updateBusy = computed(() => checkingUpdate.value || startingUpdate.value || leaderUpdate.value?.updating)
+const pending = computed(() => new Set(inventoryItems.value.filter(item => item.update_pending).map(item => item.id)))
+const updateTarget = computed(() => {
+  const local = leaderUpdate.value
+  if (!local) return ''
+  if (local.available || local.updating) return local.latest
+  // A node that joined after the last rollout can be aligned without restarting the leader.
+  const release = /^v\d+\.\d+\.\d+$/
+  if (!release.test(local.current)) return ''
+  const behind = inventoryItems.value.some(item => {
+    const version = nodeStates.value[item.id]?.status?.version
+    return !item.update_pending && version && release.test(version) && version.localeCompare(local.current, 'en', { numeric: true }) < 0
+  })
+  return behind ? local.current : ''
+})
+function updateLabel(id: string) {
+  const status = updates.value[id]
+  if (status?.updating) return 'Обновляется'
+  if (!pending.value.has(id) || (status && status.current === leaderUpdate.value?.current)) return ''
+  if (status && !status.installable) return 'Обновить вручную'
+  if (status?.error) return 'Сбой обновления'
+  return 'В очереди'
+}
 async function checkUpdate() {
-  const target = selectedNode.value
+  if (updateBusy.value || role.value !== 'leader') return
   checkingUpdate.value = true
   error.value = ''
   notice.value = ''
   try {
-    const update = await api<UpdateStatus>('/update', 'GET', undefined, target)
-    updates.value[target] = update
-    if (target !== selectedNode.value) return
-    notice.value = update.available ? 'Доступна версия ' + update.latest : update.latest ? 'Установлена актуальная версия' : 'Опубликованных релизов пока нет'
+    const update = await api<UpdateStatus>('/update')
+    updates.value.local = update
+    notice.value = update.available ? 'Доступна версия ' + update.latest : update.latest ? 'На головной панели актуальная версия' : 'Опубликованных релизов пока нет'
   } catch (cause) {
-    if (target === selectedNode.value) error.value = cause instanceof Error ? cause.message : 'Не удалось проверить обновления'
+    error.value = cause instanceof Error ? cause.message : 'Не удалось проверить обновления'
   } finally {
     checkingUpdate.value = false
   }
 }
 async function installUpdate() {
-  const target = selectedNode.value
+  const version = updateTarget.value
+  if (!version || updateBusy.value || role.value !== 'leader') return
+  const align = version === leaderUpdate.value?.current
+  const scope = align ? 'отстающие узлы' : nodes.value.length > 1 ? 'головную панель и все подключённые узлы' : 'головную панель'
+  const warning = nodes.value.length > 1 ? ' Узлы без связи получат обновление при синхронизации.' : ''
+  if (!await ask('Обновить ' + scope + ' до ' + version + '? При перезапуске прервутся VPN-соединения.' + warning, 'Обновить')) return
+  if (role.value !== 'leader' || selectedNode.value !== 'local' || updateBusy.value) return
+  startingUpdate.value = true
   try {
     error.value = ''
-    updates.value[target] = await api<UpdateStatus>('/update', 'POST', undefined, target)
-    if (updates.value[target].error) throw new Error(updates.value[target].error)
-    notice.value = 'Обновление запущено. Узел перезапустится после загрузки новой версии.'
+    notice.value = ''
+    updates.value.local = await api<UpdateStatus>('/update', 'POST', { version })
+    notice.value = align ? 'Узлы получат обновление при синхронизации'
+      : nodes.value.length > 1 ? 'После перезапуска головной панели обновятся остальные узлы' : 'Головная панель обновляется'
+    await refreshInventory()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Не удалось запустить обновление'
+  } finally {
+    startingUpdate.value = false
   }
 }
 type MetricSample = Pick<NodeStatus, 'sampled_at' | 'cpu' | 'memory' | 'rx' | 'tx'>
@@ -132,7 +166,9 @@ async function pollStatus() {
         return
       }
       try {
+        const beforeUpdate = updates.value[id]
         const state = await api<UpdateStatus>('/update-status', 'GET', undefined, id)
+        if (updates.value[id] !== beforeUpdate) return
         if (id === selectedNode.value && state.error && state.error !== updates.value[id]?.error) {
           error.value = state.error
           notice.value = ''
@@ -206,6 +242,7 @@ async function refreshInventory() {
   try {
     const inventory = await api<{ role: string; leader_public: string; connection: string; nodes: string[]; items: typeof inventoryItems.value; self: typeof selfNode.value; error: string }>('/nodes')
     if (request !== inventoryGeneration || disposed) return
+    if (!role.value && !inventory.nodes.includes(selectedNode.value)) selectedNode.value = 'local'
     role.value = inventory.role
     leaderPublic.value = inventory.leader_public
     connection.value = inventory.connection
@@ -250,14 +287,14 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
           <Select v-if="tab === 'logs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
             option-label="label" option-value="value" aria-label="Сервер Xray" :disabled="busy" checkmark
             :filter="nodes.length > 8" filter-placeholder="Поиск сервера" @update:model-value="selectNode" />
-          <div v-if="tab === 'overview'" class="update-actions">
-            <Button v-if="selectedUpdate?.available || selectedUpdate?.updating" class="secondary"
-              :disabled="!online || !selectedUpdate?.installable || selectedUpdate?.updating || checkingUpdate"
-              :title="selectedUpdate?.installable ? '' : 'Автоматическая установка доступна на Linux'" @click="installUpdate">
-              <ArrowDownToLine :size="16" /> {{ selectedUpdate?.updating ? 'Обновляем…' : 'Обновить до ' + selectedUpdate?.latest }}
+          <div v-if="tab === 'overview' && role === 'leader' && selectedNode === 'local'" class="update-actions">
+            <Button v-if="updateTarget" class="secondary" :aria-busy="startingUpdate || leaderUpdate?.updating"
+              :disabled="!online || updateBusy || (!leaderUpdate?.installable && updateTarget !== leaderUpdate?.current)"
+              :title="leaderUpdate?.installable ? '' : 'Установка доступна на Linux'" @click="installUpdate">
+              <ArrowDownToLine :size="16" />{{ startingUpdate || leaderUpdate?.updating ? 'Обновляем…' : (nodes.length > 1 ? 'Обновить узлы до ' : 'Обновить до ') + updateTarget }}
             </Button>
             <Button class="secondary check-update" title="Проверить обновления" aria-label="Проверить обновления"
-              :aria-busy="checkingUpdate" :disabled="!online || checkingUpdate || selectedUpdate?.updating" @click="checkUpdate">
+              :aria-busy="checkingUpdate" :disabled="!online || updateBusy" @click="checkUpdate">
               <RefreshCw :size="16" /><span>Проверить обновления</span>
             </Button>
           </div>
@@ -271,7 +308,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
               <Server :size="18" />
               <span class="node-label">
                 <strong>{{ nodeLabel(id) }}</strong>
-                <small>{{ nodeStates[id]?.status?.hostname || '-' }}</small>
+                <small v-if="tab === 'overview' && updateLabel(id)" :title="updates[id]?.error || updateLabel(id)"
+                  :class="{ failed: !!updates[id]?.error }">{{ updateLabel(id) }}</small>
+                <small v-else>{{ nodeStates[id]?.status?.hostname || '-' }}</small>
               </span>
               <span class="node-mini" :class="{ 'is-online': nodeStates[id]?.online, 'is-offline': nodeStates[id]?.online === false }">
                 <i />{{ nodeStates[id]?.online == null ? 'Проверка' : nodeStates[id]?.online ? 'В сети' : 'Нет связи' }}
@@ -289,6 +328,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         <Settings v-if="tab === 'settings'" :role="role" :leader-public="leaderPublic" :connection="connection" :self="selfNode" :refresh="inventoryChanged" />
         <Servers v-if="tab === 'servers'" :role="role" :servers="inventoryItems" :states="nodeStates" @changed="inventoryChanged" />
         <template v-if="tab === 'overview'">
+          <p v-if="updates[selectedNode]?.error" class="failed update-error" role="alert">{{ updates[selectedNode].error }}</p>
           <section class="panel card node-summary">
             <div class="section-header">
               <h2><Server :size="19" /> {{ node?.hostname || nodeLabel(selectedNode) }}</h2>

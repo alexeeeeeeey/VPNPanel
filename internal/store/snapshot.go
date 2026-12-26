@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS external_usage(user_id TEXT PRIMARY KEY,period TEXT,t
  CREATE TABLE IF NOT EXISTS receipts(epoch INTEGER PRIMARY KEY,signature BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS handoff(id INTEGER PRIMARY KEY CHECK(id=1),body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS accepted_commands(signature TEXT PRIMARY KEY,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS node_updates(id TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(id,version));
+ CREATE TRIGGER IF NOT EXISTS forget_update AFTER DELETE ON panel_nodes BEGIN DELETE FROM node_updates WHERE id=OLD.id; END;
  CREATE TRIGGER IF NOT EXISTS forget_sync AFTER DELETE ON panel_nodes BEGIN DELETE FROM node_sync WHERE id=OLD.id; END;
  INSERT OR IGNORE INTO control VALUES(1,'standalone','{}');`)
 	if err != nil {

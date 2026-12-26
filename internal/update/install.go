@@ -13,18 +13,19 @@ import (
 	"time"
 )
 
-func (m *Manager) installClaimed(ctx context.Context) (err error) {
+func (m *Manager) installClaimed(ctx context.Context, target string) (err error) {
 	defer func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if err != nil {
 			m.status.Error = err.Error()
+			m.retryAfter = time.Now().Add(5 * time.Minute)
 		}
 		if err != nil || !m.status.Available {
 			m.status.Updating = false
 		}
 	}()
-	state, files, err := m.checkRelease(ctx)
+	state, files, err := m.checkRelease(ctx, target)
 	if err != nil || !state.Available {
 		return err
 	}

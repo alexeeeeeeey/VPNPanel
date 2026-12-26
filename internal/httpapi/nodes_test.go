@@ -13,6 +13,7 @@ import (
 	"vpnpanel/internal/access"
 	"vpnpanel/internal/cluster"
 	"vpnpanel/internal/store"
+	"vpnpanel/internal/update"
 )
 
 func TestNodeProxyRoutesOnlyPanelOperations(t *testing.T) {
@@ -51,7 +52,8 @@ func TestNodeProxyRoutesOnlyPanelOperations(t *testing.T) {
 		{"PUT", "provider-quota", "PUT /node-api/provider-quota", 200},
 		{"POST", "templates", "", 404},
 		{"GET", "update-status", "GET /node-api/update-status", 200},
-		{"POST", "update", "POST /node-api/update", 200},
+		{"GET", "update", "", 404},
+		{"POST", "update", "", 404},
 		{"POST", "users", "", 404},
 	} {
 		w := httptest.NewRecorder()
@@ -150,4 +152,56 @@ func TestWorkerCannotMutateOrPromote(t *testing.T) {
 			t.Fatalf("%s returned %d", path, w.Code)
 		}
 	}
+}
+
+func TestOnlyLeaderQueuesExistingNodes(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.DB.Close() })
+	router := chi.NewRouter()
+	router.Route("/api", func(r chi.Router) {
+		r.Use(controlAccess(s))
+		mountUpdates(r, Dependencies{Store: s, Context: t.Context(), Updater: update.New("v1.1.0", "")})
+	})
+	request := func(method string, remote bool, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, "/api/update", strings.NewReader(`{"version":"v1.1.0"}`))
+		if remote {
+			r = cluster.Remote(r)
+		}
+		router.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s remote=%t: %d %s", method, remote, w.Code, w.Body)
+		}
+	}
+	request("GET", false, 403)
+	request("POST", false, 403)
+	if err := cluster.InitLeader(s.DB, store.UUID()); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.DB.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO panel_nodes(id,name,url) VALUES('a','A','https://a.example')")
+	request("POST", true, 403)
+	request("POST", false, 202)
+	exec("INSERT INTO panel_nodes(id,name,url) VALUES('b','B','https://b.example')")
+	var queued string
+	if err := s.DB.QueryRow("SELECT group_concat(id || ':' || version) FROM node_updates").Scan(&queued); err != nil || queued != "a:v1.1.0" {
+		t.Fatalf("unexpected queue: %s %v", queued, err)
+	}
+	exec("DELETE FROM panel_nodes WHERE id='a'")
+	var count int
+	if err := s.DB.QueryRow("SELECT count(*) FROM node_updates").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("removed node remained queued: %d %v", count, err)
+	}
+	exec("UPDATE control SET role='worker'")
+	request("GET", false, 403)
+	request("POST", false, 403)
 }

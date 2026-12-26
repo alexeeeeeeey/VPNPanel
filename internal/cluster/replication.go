@@ -16,11 +16,14 @@ import (
 	"sync"
 	"time"
 
+	"vpnpanel/internal/buildinfo"
 	"vpnpanel/internal/store"
 	"vpnpanel/internal/subscription"
+	"vpnpanel/internal/update"
 )
 
 type packet struct {
+	UpdateTo      string `json:",omitempty"`
 	Protection    Protection
 	Archive       []byte `json:",omitempty"`
 	Chain         []appointment
@@ -35,6 +38,7 @@ type packet struct {
 	History       store.Snapshot
 }
 type reply struct {
+	UpdateTo      string `json:"-"`
 	LatestArchive string
 	ArchiveReady  bool
 	Receipt       []byte
@@ -245,6 +249,8 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 	}
 	if in.Promote != nil {
 		s.Notify()
+	} else if !in.Prepare {
+		out.UpdateTo = in.UpdateTo
 	}
 	if in.Settings != nil && sub != nil {
 		local := sub.Status()["settings"].(subscription.Settings)
@@ -376,6 +382,13 @@ func syncPeer(ctx context.Context, s *store.Store, st State, p Peer, prepare boo
 		return nil, err
 	}
 	in.Prepare = prepare
+	if !prepare {
+		// Only a restarted leader running the approved release can distribute it.
+		err = s.DB.QueryRowContext(ctx, "SELECT version FROM node_updates WHERE id=? AND version=?", p.ID, buildinfo.Version).Scan(&in.UpdateTo)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
 	data := in.Data
 	in.Data = nil
 	out, err := send(ctx, st, p, in)
@@ -412,6 +425,14 @@ func syncPeer(ctx context.Context, s *store.Store, st State, p Peer, prepare boo
 	}
 	if len(out.Metrics) > 65536 {
 		return nil, errors.New("metrics too large")
+	}
+	if in.UpdateTo != "" {
+		var status struct{ Version string }
+		if json.Unmarshal(out.Metrics, &status) == nil && update.Reached(status.Version, in.UpdateTo) {
+			if _, err := tx.Exec("DELETE FROM node_updates WHERE id=? AND version=?", p.ID, in.UpdateTo); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if _, err = tx.Exec("INSERT INTO node_sync VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,error='',metrics=excluded.metrics", p.ID, time.Now().Unix(), "", string(out.Metrics)); err != nil {
 		return nil, err
