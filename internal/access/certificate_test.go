@@ -65,47 +65,28 @@ func TestCertificateAccessFailClosed(t *testing.T) {
 	closed.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/panel/", nil))
 }
 
-func TestCertificateLogoutRequiresCertificateToReturn(t *testing.T) {
-	a := certificateAccess{key: strings.Repeat("a", 64), prefix: "/panel"}
-	call := func(method, path, origin string, cookie *http.Cookie) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, "https://panel.example"+path, nil)
-		r.RemoteAddr = "127.0.0.1:1"
-		r.Header.Set("X-Panel-Proxy-Key", a.key)
-		r.Header.Set("X-Panel-Client-Verify", "SUCCESS")
-		r.Header.Set("X-Forwarded-Proto", "https")
-		r.Header.Set("Origin", origin)
-		if cookie != nil {
-			r.AddCookie(cookie)
+func TestCertificateAccessHasNoSessionRoutes(t *testing.T) {
+	key := strings.Repeat("a", 64)
+	t.Setenv("VPNPANEL_MTLS_PROXY_KEY", key)
+	t.Setenv("VPNPANEL_MTLS_PROXY_KEY_FILE", "")
+	panel, err := New(http.NotFoundHandler(), "/panel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/panel/login", "/panel/logout"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			r := httptest.NewRequest(method, "https://panel.example"+path, nil)
+			r.RemoteAddr = "127.0.0.1:1"
+			r.Header.Set("X-Panel-Proxy-Key", key)
+			r.Header.Set("X-Panel-Client-Verify", "SUCCESS")
+			r.Header.Set("X-Forwarded-Proto", "https")
+			r.Header.Set("Origin", "https://panel.example")
+			w := httptest.NewRecorder()
+			panel.ServeHTTP(w, r)
+			if w.Code != http.StatusNotFound || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Location") != "" {
+				t.Fatalf("%s %s unexpectedly handled as a session request: %d", method, path, w.Code)
+			}
 		}
-		w := httptest.NewRecorder()
-		if a.authorize(w, r) {
-			w.WriteHeader(200)
-		}
-		return w
-	}
-	if call("POST", "/logout", "https://evil.example", nil).Code != 403 {
-		t.Fatal("cross-site logout accepted")
-	}
-	w := call("POST", "/logout", "https://panel.example", nil)
-	if w.Code != 303 || w.Header().Get("Location") != "/panel/login" {
-		t.Fatal("logout failed")
-	}
-	cookie := w.Result().Cookies()[0]
-	if !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/panel/" {
-		t.Fatal("invalid logout cookie")
-	}
-	if call("GET", "/api/state", "", cookie).Code != 401 {
-		t.Fatal("signed-out API opened")
-	}
-	w = call("GET", "/login", "", cookie)
-	if w.Code != 200 || strings.Contains(w.Body.String(), "password") || !strings.Contains(w.Body.String(), "Войти по сертификату") {
-		t.Fatal("wrong reentry page")
-	}
-	if call("POST", "/login", "https://panel.example", cookie).Code != 303 {
-		t.Fatal("certificate reentry failed")
-	}
-	if call("GET", "/logout", "", nil).Code != 405 {
-		t.Fatal("GET logout accepted")
 	}
 }
 

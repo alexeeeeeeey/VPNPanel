@@ -19,7 +19,7 @@ func New(next http.Handler, prefix string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	certificates := certificateAccess{key: proxyKey, prefix: prefix}
+	certificates := certificateAccess{key: proxyKey}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		redirectBase := false

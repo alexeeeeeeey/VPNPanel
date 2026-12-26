@@ -71,8 +71,7 @@ button:not(:disabled) {
   display: grid;
   gap: 4px;
 }
-.sidebar-logout { margin-top: auto; }
-.sidebar-logout .nav-item { width: 100%; text-align: left; background: transparent; }
+.nav-item { width: 100%; text-align: left; background: transparent; }
 .nav-item {
   min-height: 40px;
   line-height: 18px;
@@ -274,7 +273,7 @@ button:disabled { opacity: .45; }
   .sidebar { position: static; width: auto; overflow: visible; gap: 8px; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--edge); }
   .brand { padding: 0; font-size: 16px; }
   .sidebar .menu-button { display: inline-flex; }
-  .sidebar:not(.expanded) :is(nav, .sidebar-logout) { display: none; }
+  .sidebar:not(.expanded) nav { display: none; }
   .sidebar nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr)); }
   .sidebar .nav-item { padding: 8px; }
   .main { padding: 20px 16px; }

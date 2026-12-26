@@ -4,9 +4,8 @@ import { useMediaQuery } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import ConfirmDialog from 'primevue/confirmdialog'
 import Toast from 'primevue/toast'
-import { FileJson, Files, LayoutDashboard, Logs, LogOut, Menu, Server, Settings, Users, X } from 'lucide-vue-next'
+import { FileJson, Files, LayoutDashboard, Logs, Menu, Server, Settings, Users, X } from 'lucide-vue-next'
 
-const logoutURL = new URL('logout', document.baseURI).pathname
 const route = useRoute()
 const compact = useMediaQuery('(max-width: 820px)')
 const expanded = ref(false)
@@ -47,9 +46,6 @@ function closeMenu() {
           <component :is="page.icon" :size="18" />{{ page.label }}
         </RouterLink>
       </nav>
-      <form class="sidebar-logout" :action="logoutURL" method="post">
-        <button class="nav-item" type="submit"><LogOut :size="18" />Выйти</button>
-      </form>
     </aside>
     <main class="main"><RouterView /></main>
   </div>
