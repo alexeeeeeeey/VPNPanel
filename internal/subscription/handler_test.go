@@ -1,6 +1,7 @@
 package subscription
 
 import (
+	"encoding/base64"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -28,10 +29,14 @@ func TestSubscriptionUserinfo(t *testing.T) {
 	if err := s.AddTraffic(t.Context(), now, []store.TrafficDelta{{UserID: "u", MainUp: 80, MainDown: 90, LimitedUp: 5, LimitedDown: 30}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	sub := New(s, Settings{Enabled: true, Path: "/sub"})
+	const description = "Первая строка\n\nТретья строка"
+	sub := New(s, Settings{Enabled: true, Path: "/sub", Description: description})
 	for _, method := range []string{"GET", "HEAD"} {
 		w := httptest.NewRecorder()
 		sub.ServeHTTP(w, httptest.NewRequest(method, "/sub/alice", nil))
+		if got := w.Header().Get("Announce"); got != "base64:"+base64.StdEncoding.EncodeToString([]byte(description)) {
+			t.Fatalf("%s lost multiline description: %q", method, got)
+		}
 		if got := w.Header().Get("Subscription-Userinfo"); w.Code != 200 || got != "upload=5; download=30; total=10737418240; expire=4102444800" {
 			t.Fatalf("%s returned %d and %q", method, w.Code, got)
 		}

@@ -61,10 +61,10 @@ onMounted(() => sync())
       <section class="subscription-fields settings-grid" :inert="busy">
         <h2 class="full">Профиль Happ</h2>
         <label>Название<InputText v-model.trim="form.title" maxlength="25" /></label>
-        <label>Описание<InputText v-model.trim="form.description" maxlength="200" /></label>
+        <label>Интервал обновления, ч<InputNumber v-model="form.interval" :min="0" :max="8760" :use-grouping="false" required /></label>
+        <label class="full">Описание<textarea v-model="form.description" rows="3" maxlength="200" /></label>
         <label>Ссылка поддержки<InputText v-model.trim="form.support" type="url" placeholder="https://t.me/…" /></label>
         <label>Сайт профиля<InputText v-model.trim="form.website" type="url" /></label>
-        <label>Интервал обновления, ч<InputNumber v-model="form.interval" :min="0" :max="8760" :use-grouping="false" required /></label>
       </section>
       <div class="editor-actions">
         <Button v-if="dirty && saved" type="button" class="icon-button" title="Отменить правки" aria-label="Отменить правки"

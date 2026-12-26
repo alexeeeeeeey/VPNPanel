@@ -287,7 +287,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         <Notice v-if="!stateError" :text="error" error /><Notice :text="notice" />
         <NodeLogs v-if="tab === 'logs'" :key="selectedNode" :node="selectedNode" />
         <Settings v-if="tab === 'settings'" :role="role" :leader-public="leaderPublic" :connection="connection" :self="selfNode" :refresh="inventoryChanged" />
-        <Servers v-if="tab === 'servers'" :role="role" :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
+        <Servers v-if="tab === 'servers'" :role="role" :servers="inventoryItems" :states="nodeStates" @changed="inventoryChanged" />
         <template v-if="tab === 'overview'">
           <section class="panel card node-summary">
             <div class="section-header">

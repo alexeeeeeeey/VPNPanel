@@ -69,10 +69,7 @@ async function save(action: 'panel' | 'trust' | 'leader') {
 <template>
   <div class="settings">
     <section class="panel card">
-      <div class="section-header">
-        <h2>Панель</h2>
-        <span class="subtle">{{ role === 'leader' ? 'Головной узел' : 'Автономный узел' }}</span>
-      </div>
+      <h2>Панель</h2>
       <form class="settings-grid" @submit.prevent="save('panel')">
         <label>Имя узла<InputText v-model.trim="draft.name" maxlength="120" required :disabled="busy" /></label>
         <label>Публичный URL панели<InputText v-model.trim="draft.url" type="url" placeholder="https://node.example.com/panel" :disabled="busy" /></label>
@@ -86,7 +83,6 @@ async function save(action: 'panel' | 'trust' | 'leader') {
         <div><dt>Базовый путь</dt><dd>{{ service.base_path || '/' }}</dd></div>
         <div><dt>API Xray</dt><dd>{{ service.xray_api || 'Отключён' }}</dd></div>
       </dl>
-      <p v-if="service">Адрес прослушивания, путь и API Xray задаются при запуске службы.</p>
       <div v-else-if="serviceError" role="alert" class="section-header">
         {{ serviceError }}<Button class="secondary" @click="load">Повторить</Button>
       </div>

@@ -16,8 +16,8 @@ const pages = [
   { to: '/configs', label: 'Конфиг Xray', icon: FileJson },
   { to: '/user-configs', label: 'Конфиги клиентов', icon: Files },
   { to: '/servers', label: 'Серверы', icon: Server },
-  { to: '/logs', label: 'Логи', icon: Logs },
   { to: '/settings', label: 'Настройки', icon: Settings },
+  { to: '/logs', label: 'Логи', icon: Logs },
 ]
 
 watch(() => route.path, path => {

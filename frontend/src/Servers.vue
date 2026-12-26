@@ -16,7 +16,6 @@ type Server = { id: string; name: string; url: string; managed: boolean; checked
 const props = defineProps<{
   role: string
   servers: Server[]
-  self: { id: string; name: string; url: string }
   states: Record<string, { online: boolean; status?: { hostname: string; version: string; node_name: string; node_id: string } }>
 }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -121,12 +120,7 @@ async function remove(server: Server) {
 </script>
 
 <template>
-  <div class="section-header local-node">
-    <span class="user-identity"><strong>{{ self.name }}</strong><small>{{ role === 'leader' ? 'Головной узел' : 'Этот узел' }}</small></span>
-    <span class="node-mini" :class="{ 'is-online': states.local?.online, 'is-offline': states.local?.online === false }"><i />{{ status('local') }}</span>
-    <RouterLink class="text-link" to="/settings">Настройки</RouterLink>
-  </div>
-  <p v-if="role === 'standalone'" class="subtle">Чтобы подключить серверы, назначьте эту панель головной в настройках.</p>
+  <p v-if="role === 'standalone'" class="subtle">Чтобы подключить серверы, назначьте эту панель головной в <RouterLink class="text-link" to="/settings">настройках</RouterLink>.</p>
   <div v-if="role === 'leader'" class="search-actions">
     <SearchField v-model="query" label="Поиск серверов" placeholder="Имя или адрес" />
     <Button class="primary" type="button" aria-label="Добавить сервер" title="Добавить сервер" :disabled="busy" @click="adding = true"><Plus :size="16" />Добавить</Button>
@@ -168,8 +162,3 @@ async function remove(server: Server) {
     </details>
   </section>
 </template>
-
-<style scoped>
-.local-node { margin-bottom: 20px; justify-content: flex-start; flex-wrap: wrap; }
-.local-node a { margin-left: auto; }
-</style>

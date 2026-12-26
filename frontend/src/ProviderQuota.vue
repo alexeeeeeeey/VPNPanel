@@ -34,9 +34,6 @@ const units = [{ label: 'ГБ', value: GB }, { label: 'ТБ', value: TB }]
 const interfaceOptions = computed(() => [{ label: 'Все интерфейсы', value: '' }, ...interfaces.value.map(value => ({ label: value, value }))])
 const directionOptions = Object.entries(directions).map(([value, label]) => ({ value, label }))
 const days = [{ label: 'Вручную', value: 0 }, ...Array.from({ length: 31 }, (_, i) => ({ label: (i + 1) + '-го числа', value: i + 1 }))]
-const since = computed(() => new Date(props.quota.since * 1000).toLocaleString('ru-RU', {
-  timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short',
-}))
 const volume = (bytes: number) => formatBytes(bytes, 1000)
 function edit() {
   const q = props.quota
@@ -81,11 +78,7 @@ async function submit() {
       <Button type="button" class="icon-button" aria-label="Редактировать трафик провайдера" title="Редактировать трафик провайдера" :disabled="!online" @click="edit"><Pencil :size="16" /></Button>
     </div>
     <ProgressBar v-if="quota.limit_bytes" :value="Math.min(100, 100 * quota.used_bytes / quota.limit_bytes)" :show-value="false" aria-label="Расход трафика провайдера" />
-    <div class="meta subtle">
-      <span>{{ quota.interface || 'Все интерфейсы' }}, {{ directions[quota.direction] }}</span>
-      <span v-if="quota.since">С {{ since }} МСК</span>
-      <span>{{ quota.reset_day ? 'Сброс ' + quota.reset_day + '-го числа' : 'Ручной сброс' }}</span>
-      <span v-if="quota.limit_bytes && !quota.blocked">Осталось {{ volume(Math.max(0, quota.limit_bytes - quota.used_bytes)) }}</span>
+    <div v-if="!online || quota.blocked || quota.error" class="meta subtle" role="status">
       <span v-if="!online" class="warning">Узел недоступен</span>
       <span v-if="quota.blocked" class="warning">{{ quota.managed ? 'Лимит исчерпан, Xray приостановлен' : 'Лимит исчерпан, Xray вне управления панели' }}</span>
       <span v-if="quota.error" class="warning" :title="quota.error">Ошибка учёта</span>
