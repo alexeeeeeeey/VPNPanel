@@ -129,7 +129,7 @@ async function submit() {
 .summary, .meta { flex-wrap: wrap; }
 .summary h2 { margin: 0 auto 0 0; }
 .summary strong { font-weight: 600; }
-.p-progressbar { height: 8px; margin-top: 8px; --p-progressbar-value-background: #83aedb; }
+.p-progressbar { height: 8px; margin-top: 8px; --p-progressbar-value-background: var(--accent); }
 .meta { margin-top: 8px; column-gap: 16px; }
 .warning { color: var(--error); }
 .adjust { align-items: end; }

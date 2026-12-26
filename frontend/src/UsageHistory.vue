@@ -127,7 +127,7 @@ onMounted(() => {
       setSelect: [u => { if (u.select.width > 0) zoomed.value = true }],
     },
     series: [{}, {
-      label: 'Трафик', fill: '#83aedb', width: 0,
+      label: 'Трафик', fill: getComputedStyle(el).getPropertyValue('--accent').trim(), width: 0,
       paths: uPlot.paths.bars!({ size: [0.85, 48, 1] }),
       points: { show: false },
     }],

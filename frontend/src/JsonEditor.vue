@@ -55,10 +55,10 @@ const extensions = [
   ],
   EditorView.contentAttributes.of({ 'aria-label': props.readonly ? 'Собранный JSON' : 'Исходный JSON' }),
   EditorView.theme({
-    '&': { backgroundColor: '#141414', color: '#e5e5e5' },
+    '&': { backgroundColor: 'var(--field)', color: '#e5e5e5' },
     '.cm-scroller': { overflow: 'auto' },
     '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#ffffff08' },
-    '.cm-cursor': { borderLeftColor: '#fafafa' },
+    '.cm-cursor': { borderLeftColor: 'var(--accent)' },
   }, { dark: true }),
 ]
 </script>

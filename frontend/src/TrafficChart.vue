@@ -67,6 +67,7 @@ onMounted(() => {
   const element = target.value
   const theme = getComputedStyle(element)
   const accent = theme.getPropertyValue('--accent').trim()
+  const primary = props.percent ? accent : theme.getPropertyValue('--text').trim()
   const muted = '#a3a3a3'
   const edge = '#262626'
   chart = new uPlot(
@@ -83,8 +84,8 @@ onMounted(() => {
         {
           label: props.percent ? 'Загрузка' : 'Приём',
           value: (_plot, value) => formatValue(value),
-          stroke: accent,
-          fill: accent + '20',
+          stroke: primary,
+          fill: primary + '20',
           width: 2,
         },
         ...(props.percent
@@ -94,7 +95,7 @@ onMounted(() => {
                 label: 'Передача',
                 value: (_plot: uPlot, value: number | null) =>
                   formatValue(value),
-                stroke: '#83aedb',
+                stroke: accent,
                 width: 2,
               },
             ]),

@@ -29,5 +29,5 @@ function clear() {
 .search-field input[type=search] { width: 100%; padding-inline: 36px; }
 input::-webkit-search-cancel-button { display: none; }
 .clear-search { position: absolute; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; transition: background-color .14s, color .14s; }
-.clear-search:hover, .clear-search:focus-visible { background: #383b40; color: white; }
+.clear-search:hover, .clear-search:focus-visible { background: var(--selected); color: white; }
 </style>
