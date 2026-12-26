@@ -28,6 +28,7 @@ type packet struct {
 	KnownActivity string
 	Data          store.Snapshot
 	Quota         json.RawMessage
+	Resets        store.Snapshot `json:",omitempty"`
 	Settings      *subscription.Settings
 	Promote       *appointment
 	Peers         []Peer
@@ -225,6 +226,12 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 			return out, err
 		}
 	}
+	// Apply offsets after replacing users, which clears their old offsets.
+	if in.Promote == nil && len(in.Quota) > 0 && in.Quota[0] == '[' {
+		if err = in.Resets.Apply(ctx, tx, store.QuotaResets, ""); err != nil {
+			return out, err
+		}
+	}
 	current, err := shared(ctx, tx, false)
 	if err != nil {
 		return out, err
@@ -349,6 +356,10 @@ func snapshot(ctx context.Context, s *store.Store, st State, p Peer, full bool) 
 		return in, err
 	}
 	in.Quota = json.RawMessage(raw)
+	in.Resets, err = store.ReadSnapshot(ctx, tx, store.QuotaResets, "")
+	if err != nil {
+		return in, err
+	}
 	var settings []byte
 	err = tx.QueryRow("SELECT body FROM subscription_settings").Scan(&settings)
 	if errors.Is(err, sql.ErrNoRows) {

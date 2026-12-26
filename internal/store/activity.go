@@ -32,6 +32,11 @@ id TEXT PRIMARY KEY,node_id TEXT NOT NULL,user_id TEXT NOT NULL,period TEXT NOT 
 main_up INTEGER NOT NULL,main_down INTEGER NOT NULL,limited_up INTEGER NOT NULL,limited_down INTEGER NOT NULL,
 last_seen_at INTEGER NOT NULL,sampled_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS xray_usage_user ON xray_usage(user_id,period);
+CREATE TABLE IF NOT EXISTS limited_resets(
+ user_id TEXT PRIMARY KEY,period TEXT NOT NULL,upload INTEGER NOT NULL,download INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS forget_limited_reset AFTER DELETE ON users BEGIN
+ DELETE FROM limited_resets WHERE user_id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS xray_ips(
 id TEXT PRIMARY KEY,node_id TEXT NOT NULL,user_id TEXT NOT NULL,credential TEXT NOT NULL,
 ip TEXT NOT NULL,last_seen_at INTEGER NOT NULL);
@@ -175,6 +180,20 @@ last_seen_at=MAX(last_seen_at,excluded.last_seen_at),request_count=request_count
 	return err
 }
 
+// ResetLimited records the last known cluster counters without changing node-owned history.
+func (s *Store) ResetLimited(ctx context.Context, id string, now time.Time) (bool, error) {
+	result, err := s.DB.ExecContext(ctx, `INSERT INTO limited_resets(user_id,period,upload,download)
+ SELECT u.id,?1,coalesce(sum(x.limited_up),0),coalesce(sum(x.limited_down),0)
+ FROM users u LEFT JOIN xray_usage x ON x.user_id=u.id AND x.period=?1
+ WHERE u.id=?2 GROUP BY u.id
+ ON CONFLICT(user_id) DO UPDATE SET period=excluded.period,upload=excluded.upload,download=excluded.download`, BillingPeriod(now), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
 type UserSummary struct {
 	TotalMain              int64 `json:"total_main"`
 	TotalLimited           int64 `json:"total_limited"`
@@ -188,8 +207,16 @@ type UserSummary struct {
 
 func (s *Store) ActivitySummaries(ctx context.Context) (map[string]UserSummary, error) {
 	result := map[string]UserSummary{}
-	rows, err := s.DB.QueryContext(ctx, `SELECT user_id,SUM(main_up+main_down),SUM(limited_up+limited_down),
-SUM(CASE WHEN period=? THEN limited_up+limited_down ELSE 0 END),MAX(last_seen_at) FROM (SELECT user_id,period,main_up,main_down,limited_up,limited_down,last_seen_at FROM xray_usage UNION ALL SELECT user_id,period,0,0,total,0,0 FROM external_usage) GROUP BY user_id`, BillingPeriod(time.Now()))
+	rows, err := s.DB.QueryContext(ctx, `WITH usage AS (
+ SELECT user_id,period,main_up,main_down,limited_up,limited_down,last_seen_at FROM xray_usage
+ UNION ALL SELECT user_id,period,0,0,upload,total-upload,0 FROM external_usage
+)
+SELECT x.user_id,SUM(main_up+main_down),SUM(limited_up+limited_down),
+ MAX(0,SUM(CASE WHEN x.period=?1 THEN limited_up ELSE 0 END)-coalesce(r.upload,0)) +
+ MAX(0,SUM(CASE WHEN x.period=?1 THEN limited_down ELSE 0 END)-coalesce(r.download,0)),
+ MAX(last_seen_at)
+FROM usage x LEFT JOIN limited_resets r ON r.user_id=x.user_id AND r.period=?1
+GROUP BY x.user_id`, BillingPeriod(time.Now()))
 	if err != nil {
 		return nil, err
 	}

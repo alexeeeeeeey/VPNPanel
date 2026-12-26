@@ -109,8 +109,12 @@ func TestOwnerRestoreAndRejectPreviousLeader(t *testing.T) {
 	if _, err = head.DB.Exec("INSERT INTO users(id,name,uuid,limited_uuid,sub_id) VALUES('u','Example','m','l','secret-sub')"); err != nil {
 		t.Fatal(err)
 	}
-	if err = head.AddTraffic(ctx, time.Now(), []store.TrafficDelta{{UserID: "u", LimitedUp: 7}}, nil); err != nil {
+	sampled := time.Now()
+	if err = head.AddTraffic(ctx, sampled, []store.TrafficDelta{{UserID: "u", LimitedUp: 7}}, nil); err != nil {
 		t.Fatal(err)
+	}
+	if found, err := head.ResetLimited(ctx, "u", sampled); err != nil || !found {
+		t.Fatalf("reset LIMITED before archive: found=%v err=%v", found, err)
 	}
 	now := time.Now().Unix()
 	if err = createArchive(ctx, head, original, now); err != nil {
@@ -134,7 +138,7 @@ func TestOwnerRestoreAndRejectPreviousLeader(t *testing.T) {
 		t.Fatalf("cannot read signed archive without a key: %v", err)
 	}
 	wrong, _ := generate()
-	if len(dump.Data) != 3 || dump.Data["xray_usage"] != nil || bytes.Contains(serial(dump), serial(original.Private)) {
+	if len(dump.Data) != 4 || dump.Data["limited_resets"] == nil || dump.Data["xray_usage"] != nil || bytes.Contains(serial(dump), serial(original.Private)) {
 		t.Fatal("unexpected archive content")
 	}
 	dump.Created++
@@ -179,6 +183,10 @@ func TestOwnerRestoreAndRejectPreviousLeader(t *testing.T) {
 	}
 	if err = Restore(ctx, worker, approved); err != nil {
 		t.Fatal(err)
+	}
+	var upload int64
+	if err = worker.DB.QueryRow("SELECT upload FROM limited_resets WHERE user_id='u' AND period=?", store.BillingPeriod(sampled)).Scan(&upload); err != nil || upload != 7 {
+		t.Fatalf("restored LIMITED reset: upload=%d err=%v", upload, err)
 	}
 	var url, title string
 	if err = worker.DB.QueryRow("SELECT body->>'public_url',body->>'title' FROM subscription_settings").Scan(&url, &title); err != nil || url != "https://local.example/sub" || title != "Restored" {

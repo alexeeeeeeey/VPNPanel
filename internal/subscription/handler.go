@@ -30,10 +30,11 @@ func (sub *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var upload, download int64
 	now := time.Now()
 	err := sub.store.DB.QueryRowContext(r.Context(), `SELECT u.id,u.uuid,u.limited_uuid,u.enabled,u.expires_at,u.limited_bytes,
- coalesce(sum(x.limited_up),0)+coalesce(e.upload,0),
- coalesce(sum(x.limited_down),0)+coalesce(e.total-e.upload,0)
+ max(0,coalesce(sum(x.limited_up),0)+coalesce(e.upload,0)-coalesce(b.upload,0)),
+ max(0,coalesce(sum(x.limited_down),0)+coalesce(e.total-e.upload,0)-coalesce(b.download,0))
  FROM users u
  LEFT JOIN xray_usage x ON x.user_id=u.id AND x.period=?1
+ LEFT JOIN limited_resets b ON b.user_id=u.id AND b.period=?1
  LEFT JOIN external_usage e ON e.user_id=u.id AND e.period=?1
  WHERE u.sub_id=?2 GROUP BY u.id`, store.BillingPeriod(now), id).Scan(
 		&user.ID, &user.UUID, &user.LimitedUUID, &user.Enabled, &user.ExpiresAt, &user.LimitedBytes, &upload, &download)

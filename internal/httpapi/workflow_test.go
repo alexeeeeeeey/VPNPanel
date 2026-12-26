@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"vpnpanel/internal/config"
 	"vpnpanel/internal/store"
@@ -180,5 +181,56 @@ func TestUserTemplateWorkflow(t *testing.T) {
 	list, err = s.Users(t.Context())
 	if err != nil || len(list) != 0 {
 		t.Fatalf("deleted user remains in storage: %v", err)
+	}
+}
+
+func TestResetLimitedKeepsKeysAndHistory(t *testing.T) {
+	ctx := t.Context()
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.DB.Close() })
+	r := testRoutes(ctx, s)
+	post := func(path, body string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Header.Set("X-Panel-Request", "1")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	var user config.User
+	if err = json.Unmarshal(post("/api/users", `{"name":"Иван","limited_bytes":100}`, 201), &user); err != nil {
+		t.Fatal(err)
+	}
+	add := func(up, down int64) {
+		t.Helper()
+		if err := s.AddTraffic(ctx, time.Now(), []store.TrafficDelta{{UserID: user.ID, MainUp: 10, LimitedUp: up, LimitedDown: down}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(40, 70)
+	post("/api/users/missing/reset-limited", "", 404)
+	reset := "/api/users/" + user.ID + "/reset-limited"
+	post(reset, "", 200)
+	post(reset, "", 200)
+	add(3, 5)
+	users, err := s.Users(ctx)
+	if err != nil || len(users) != 1 {
+		t.Fatal(err)
+	}
+	got := users[0]
+	if got.UUID != user.UUID || got.LimitedUUID != user.LimitedUUID || got.LimitedBytes != 100 || got.QuotaLimited != 8 || got.TotalLimited != 118 || got.TotalMain != 20 {
+		t.Fatalf("unexpected counters or credentials after reset: %+v", got)
+	}
+	sub := subscription.New(s, subscription.Settings{Enabled: true, Path: "/sub"})
+	w := httptest.NewRecorder()
+	sub.ServeHTTP(w, httptest.NewRequest("HEAD", "/sub/"+user.SubID, nil))
+	if header := w.Header().Get("Subscription-Userinfo"); header != "upload=3; download=5; total=100; expire=0" {
+		t.Fatalf("unexpected subscription usage: %s", header)
 	}
 }

@@ -73,10 +73,22 @@ func mountUsers(r chi.Router, s *store.Store) {
 			return
 		}
 		if count, _ := result.RowsAffected(); count == 0 {
-			httpx.Fail(w, 409, "Этот sub_id уже используется")
+			httpx.Fail(w, 409, "Этот Sub ID уже используется")
 			return
 		}
 		httpx.Write(w, 201, u)
+	})
+	r.Post("/users/{id}/reset-limited", func(w http.ResponseWriter, r *http.Request) {
+		found, err := s.ResetLimited(r.Context(), chi.URLParam(r, "id"), time.Now())
+		if err != nil {
+			httpx.Fail(w, 500, "Не удалось сбросить расход LIMITED")
+			return
+		}
+		if !found {
+			httpx.Fail(w, 404, "Пользователь не найден")
+			return
+		}
+		httpx.Write(w, 200, map[string]bool{"ok": true})
 	})
 	r.Delete("/users/{id}", func(w http.ResponseWriter, r *http.Request) {
 		result, err := s.DB.ExecContext(r.Context(), "DELETE FROM users WHERE id=?", chi.URLParam(r, "id"))
@@ -144,7 +156,7 @@ func mountUsers(r chi.Router, s *store.Store) {
 		if n == 0 {
 			var exists bool
 			if err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM users WHERE id=?)", id).Scan(&exists); err == nil && exists {
-				httpx.Fail(w, 409, "Этот sub_id уже используется")
+				httpx.Fail(w, 409, "Этот Sub ID уже используется")
 				return
 			}
 			httpx.Fail(w, 404, "Пользователь не найден")

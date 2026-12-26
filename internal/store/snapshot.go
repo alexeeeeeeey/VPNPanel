@@ -45,10 +45,15 @@ func (s *Store) Notify() {
 // Only locally defined column lists are used to construct SQL.
 type Table struct{ Name, Columns, Owner string }
 
+var limitedResets = Table{"limited_resets", "user_id,period,upload,download", ""}
+
+var QuotaResets = []Table{limitedResets}
+
 var Shared = []Table{
 	{"users", "id,name,uuid,limited_uuid,enabled,sub_id,expires_at,created_at,limited_bytes", ""},
 	{"templates", "id,name,kind,body", ""},
 	{"template_order", "kind,body", ""},
+	limitedResets,
 }
 var ClientTables = []Table{Shared[0], {"templates", "id,name,kind,body", "client"}, {"template_order", "kind,body", "client"}}
 var Activity = []Table{
@@ -84,6 +89,9 @@ func ReadSnapshot(ctx context.Context, tx *sql.Tx, tables []Table, owner string)
 func (data Snapshot) Apply(ctx context.Context, tx *sql.Tx, tables []Table, owner string) error {
 	for _, t := range tables {
 		raw := data[t.Name]
+		if t == limitedResets && raw == nil {
+			raw = json.RawMessage("[]")
+		}
 		if len(raw) == 0 || raw[0] != '[' {
 			return errors.New("missing snapshot table " + t.Name)
 		}

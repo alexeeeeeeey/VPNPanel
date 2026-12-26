@@ -140,6 +140,24 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 	if got := w.Header().Get("Subscription-Userinfo"); got != "upload=15; download=7; total=0; expire=0" {
 		t.Fatalf("wrong subscription usage after transfer: %q", got)
 	}
+	// The leader only knows its own 15 bytes until the next exchange.
+	if found, err := target.ResetLimited(ctx, "u", time.Now()); err != nil || !found {
+		t.Fatal("failed to record quota reset", err)
+	}
+	if _, err = syncPeer(ctx, target, state(t, target), q, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, panel := range []*store.Store{target, offline} {
+		users, err := panel.Users(ctx)
+		if err != nil || len(users) != 1 || users[0].QuotaLimited != 7 || users[0].TotalLimited != 22 {
+			t.Fatalf("unexpected usage after reset and late delivery: %v %v", users, err)
+		}
+	}
+	w = httptest.NewRecorder()
+	sub.ServeHTTP(w, httptest.NewRequest("HEAD", "/sub/sub", nil))
+	if got := w.Header().Get("Subscription-Userinfo"); got != "upload=0; download=7; total=0; expire=0" {
+		t.Fatalf("wrong subscription usage after reset: %q", got)
+	}
 	if _, err = send(ctx, old, q, packet{Chain: old.Chain}); err == nil {
 		t.Fatal("accepted obsolete leader")
 	}
