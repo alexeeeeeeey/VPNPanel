@@ -21,6 +21,9 @@ func TestXrayConfigReplacesOnlyThisNodesConfig(t *testing.T) {
  INSERT INTO node_config(id,template_id) VALUES(1,'shared')`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = s.DB.Exec("UPDATE xray_control SET enabled=0 WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
 	router := testRoutes(t.Context(), s)
 	request := func(method, source string, status int) string {
 		t.Helper()
@@ -41,10 +44,17 @@ func TestXrayConfigReplacesOnlyThisNodesConfig(t *testing.T) {
 		}
 		return result.Body
 	}
+	if got := request("GET", "", 200); got != "{}" {
+		t.Fatalf("existing server config was not loaded: %q", got)
+	}
 	request("PUT", `{"inbounds":[]}`, 200)
 	first, _ := assignment.ActiveConfig(t.Context(), s)
 	if !first.Ready || first.TemplateID == "shared" {
 		t.Fatalf("first apply: %+v", first)
+	}
+	var enabled bool
+	if err = s.DB.QueryRow("SELECT enabled FROM xray_control WHERE id=1").Scan(&enabled); err != nil || enabled {
+		t.Fatalf("saving the config changed the Xray switch: enabled=%v err=%v", enabled, err)
 	}
 	const latest = `{"inbounds":[],"outbounds":[]}`
 	request("PUT", latest, 200)

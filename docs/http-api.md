@@ -19,8 +19,7 @@
 | `PUT /template-order` | Сохранить порядок выдачи |
 | `GET /subscription`, `PUT /subscription` | Прочитать или сохранить настройки слушателя подписок |
 | `POST /render` | Собрать серверный или клиентский JSON со встроенными метками |
-| `GET /xray-config`, `PUT /xray-config` | Получить исходник или сохранить и назначить конфиг текущего узла за одну транзакцию. Поле `body` содержит строку шаблона |
-| `GET /assignment`, `PUT /assignment` | Прочитать или сохранить назначение серверного конфига |
+| `GET /xray-config`, `PUT /xray-config` | Прочитать или заменить рабочий конфиг текущего узла. Поле `body` содержит строку шаблона |
 | `PUT /runtime` | Сохранить `{"enabled":false}` или `{"enabled":true}` для управляемого Xray. Статус узла разделяет настройку `xray_enabled` и фактическое состояние `xray_state` |
 | `GET /logs` | Последние сообщения `entries` в обратном порядке (`at` в мс Unix, `source`, `message`) и статус сборщика `usage` |
 | `GET /runtime`, `GET /usage-status` | Состояние Xray и сборщика статистики |
@@ -65,9 +64,9 @@ Middleware проверяет метод и путь, подставляет `X-
 
 | Метод | Разрешённые пути |
 | --- | --- |
-| GET | `status`, `state`, `update`, `update-status`, `assignment`, `xray-config`, `runtime`, `logs`, `provider-quota` |
+| GET | `status`, `state`, `update`, `update-status`, `xray-config`, `runtime`, `logs`, `provider-quota` |
 | POST | `control`, `render`, `update` |
-| PUT | `assignment`, `xray-config`, `runtime`, `provider-quota` |
+| PUT | `xray-config`, `runtime`, `provider-quota` |
 
 Кроме `control`, этот список применяется к прокси `/api/nodes/{id}/{endpoint}`. Прокси убирает cookie и входящий Authorization браузера и передаёт подпись головной панели. Статус доступности в интерфейсе зависит от ответа этого маршрута. Запросы выдачи подписок обслуживаются [отдельным HTTP-сервером](subscriptions.md).
 

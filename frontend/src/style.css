@@ -647,10 +647,6 @@ label:not(.metrics-period) > .p-select { width: 100%; margin-top: 6px; }
 .confirm-action { width: min(420px, calc(100vw - 32px)); overflow-wrap: anywhere; }
 label > :is(.p-datepicker, .p-inputnumber, .p-password) { display: flex; margin-top: 6px; min-width: 0; width: 100%; }
 :is(.p-datepicker, .p-inputnumber, .p-password) input { min-width: 0; width: 100%; }
-.server-configs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.server-configs h2 { margin: 0; }
-.server-configs .editor-actions { flex-wrap: wrap; }
-.server-configs .editor-actions:empty { display: none; }
 .template-toolbar > .editor-actions { gap: 2px; min-width: 0; max-width: 100%; flex-wrap: wrap; }
 .template-toolbar > .editor-actions .icon-button { flex: 0 0 32px; width: 32px; height: 34px; }
 .editor-expanded .json-editor, .editor-expanded .cm-editor { height: 100%; }

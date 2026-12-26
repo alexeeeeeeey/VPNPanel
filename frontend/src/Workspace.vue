@@ -46,7 +46,7 @@ const node = computed(() => nodeStates.value[selectedNode.value]?.status)
 const editor = ref<InstanceType<typeof ConfigEditor>>()
 const loaded = ref(false)
 const stateError = ref('')
-const needsState = computed(() => ['users', 'configs', 'clients', 'overview'].includes(tab.value))
+const needsState = computed(() => ['users', 'clients', 'overview'].includes(tab.value))
 const runtimeError = ref('')
 useDraftGuard()
 watch(tab, () => {
@@ -322,7 +322,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
           <NodeMetrics v-else :samples="samplesHistory" :online="online" :memory-total="node?.memory_total ?? 0" />
           <UsageHistory class="panel traffic" :nodes="trafficNodes" />
         </template>
-        <ConfigEditor v-if="loaded && (tab === 'configs' || tab === 'clients')"
+        <ConfigEditor v-if="tab === 'configs' || (tab === 'clients' && loaded)"
           ref="editor" :key="tab === 'clients' ? 'clients' : 'xray-' + selectedNode"
           :client="tab === 'clients'" :node="tab === 'clients' ? 'local' : selectedNode"
           :templates="templates" :users="clientUsers" :runtime="node?.xray_state"

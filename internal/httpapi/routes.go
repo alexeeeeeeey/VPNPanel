@@ -53,7 +53,6 @@ func New(deps Dependencies) *chi.Mux {
 			})
 		})
 		mountControl(r, deps)
-		mountAssignment(r, s)
 		mountXrayConfig(r, s, deps.Collector.Address())
 		mountActivity(r, s)
 		r.Get("/status", func(w http.ResponseWriter, req *http.Request) {
@@ -92,7 +91,7 @@ func New(deps Dependencies) *chi.Mux {
 			httpx.Write(w, 200, map[string]any{"entries": deps.Runtime.Logs.Entries(), "usage": deps.Collector.Status()})
 		})
 		r.Get("/usage-status", func(w http.ResponseWriter, req *http.Request) { httpx.Write(w, 200, deps.Collector.Status()) })
-		mountUpdates(deps.Context, r, deps.Updater)
+		mountUpdates(r, deps)
 		mountUsers(r, s)
 		mountTemplates(r, s)
 		mountTemplateOrder(r, s)
