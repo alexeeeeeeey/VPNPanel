@@ -191,4 +191,5 @@ onBeforeUnmount(() => { observer.disconnect(); plot?.destroy() })
 .history-filters { margin: 12px 0; }
 .history-filters .p-select, .history-filters button { min-width: 0; width: auto; max-width: 100%; margin: 0; height: var(--control); }
 .history-reading { font-size: 12px; color: var(--muted); }
+.chart { min-height: 196px; }
 </style>

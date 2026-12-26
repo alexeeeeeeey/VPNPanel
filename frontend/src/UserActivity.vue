@@ -9,7 +9,7 @@ import UsageHistory from './UsageHistory.vue'
 const props = defineProps<{ user: string; name: string; limit: number; used?: number | null; nodes: { id: string; name: string }[] }>()
 type Device = { hwid: string; user_agent: string; os: string; os_version: string; model: string; app_version: string; locale: string; ip: string; first_seen_at: number; last_seen_at: number; request_count: number }
 type Activity = {
-  total_main: number; total_limited: number; last_seen_at: number; subscription_last_seen_at: number; traffic_known: boolean; period: string
+  total_main: number; total_limited: number; last_seen_at: number; subscription_last_seen_at: number; traffic_known: boolean
   devices: Device[]; without_hwid: Device[]
   ips: { node_id: string; credential: string; ip: string; last_seen_at: number }[]
 }
@@ -46,21 +46,20 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer) })
   <section class="user-activity">
     <h2>Активность</h2>
     <span v-if="error" role="alert" class="failed">{{ error }}</span>
-    <span v-if="!data && !error" role="status" class="subtle">Загрузка активности…</span>
+    <div class="activity-stats" :aria-busy="!data && !error">
+      <div><span>Всего MAIN</span><strong>{{ data?.traffic_known ? bytes(data.total_main) : '-' }}</strong></div>
+      <div><span>Всего LIMITED</span><strong>{{ data?.traffic_known ? bytes(data.total_limited) : '-' }}</strong></div>
+      <div><span>Всего трафика</span><strong>{{ data?.traffic_known ? bytes(data.total_main + data.total_limited) : '-' }}</strong></div>
+      <div><span>LIMITED за месяц</span><strong>{{ used == null ? 'Нет данных' : bytes(used) + (limit ? ' из ' + bytes(limit) : '') }}</strong></div>
+      <div><span>Последняя активность Xray</span><strong>{{ date(data?.last_seen_at ?? 0) }}</strong></div>
+      <div><span>Последний запрос подписки</span><strong>{{ date(data?.subscription_last_seen_at ?? 0) }}</strong></div>
+    </div>
+    <div class="activity-detail-buttons">
+      <Button v-for="group in groups" :key="group.key" type="button" :disabled="!data" class="secondary activity-detail-button" aria-haspopup="dialog" :aria-controls="dialogId" @click="activeDetail = group.key">
+        <component :is="group.icon" :size="16" /><span>{{ group.title }}</span><span class="activity-detail-count">{{ data ? group.count : '-' }}</span><ChevronRight :size="15" />
+      </Button>
+    </div>
     <template v-if="data">
-      <div class="activity-stats">
-        <div><span>Всего MAIN</span><strong>{{ data.traffic_known ? bytes(data.total_main) : '-' }}</strong></div>
-        <div><span>Всего LIMITED</span><strong>{{ data.traffic_known ? bytes(data.total_limited) : '-' }}</strong></div>
-        <div><span>Всего трафика</span><strong>{{ data.traffic_known ? bytes(data.total_main + data.total_limited) : '-' }}</strong></div>
-        <div><span>LIMITED, {{ data.period }}</span><strong>{{ used == null ? 'Нет данных' : bytes(used) + (limit ? ' из ' + bytes(limit) : '') }}</strong></div>
-        <div><span>Последняя активность Xray</span><strong>{{ date(data.last_seen_at) }}</strong></div>
-        <div><span>Последний запрос подписки</span><strong>{{ date(data.subscription_last_seen_at) }}</strong></div>
-      </div>
-      <div class="activity-detail-buttons">
-        <Button v-for="group in groups" :key="group.key" type="button" class="secondary activity-detail-button" aria-haspopup="dialog" :aria-controls="dialogId" @click="activeDetail = group.key">
-          <component :is="group.icon" :size="16" /><span>{{ group.title }}</span><span class="activity-detail-count">{{ group.count }}</span><ChevronRight :size="15" />
-        </Button>
-      </div>
       <Dialog :id="dialogId" :visible="!!activeDetail" modal dismissable-mask :draggable="false"
         class="activity-dialog" @update:visible="!$event && (activeDetail = null)">
         <template #header>

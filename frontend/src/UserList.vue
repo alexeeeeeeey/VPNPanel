@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { ArrowDown, ArrowUp, ChevronRight, Gauge, Link2, Plus, Trash2, Users } from 'lucide-vue-next'
 import Button from 'primevue/button'
@@ -16,10 +16,9 @@ import { subscriptionBase, type SubscriptionState } from './subscription'
 import FormDialog from './FormDialog.vue'
 import SearchField from './SearchField.vue'
 import SubIdField from './SubIdField.vue'
-
-const ExpiryField = defineAsyncComponent(() => import('./ExpiryField.vue'))
-const UserFields = defineAsyncComponent(() => import('./UserFields.vue'))
-const UserActivity = defineAsyncComponent(() => import('./UserActivity.vue'))
+import ExpiryField from './ExpiryField.vue'
+import UserFields from './UserFields.vue'
+import UserActivity from './UserActivity.vue'
 
 export type User = {
   id: string
@@ -46,20 +45,16 @@ const newSubID = ref('')
 const newExpiry = ref(0)
 const error = ref('')
 useDraft(() => addingUser.value && !!(userName.value || newSubID.value || newExpiry.value || newLimit.value))
-const openUsers = ref(new Set<string>())
+const openUser = ref('')
 const editedUsers = ref(new Set<string>())
 function markEdited(id: string, dirty: boolean) {
   if (dirty) editedUsers.value.add(id)
   else editedUsers.value.delete(id)
 }
-function userToggle(id: string, event: Event) {
-  if ((event.target as HTMLDetailsElement).open) openUsers.value.add(id)
-  else openUsers.value.delete(id)
-}
 const search = ref('')
 const filter = ref('all')
 type SortKey = 'name' | 'expires_at' | 'limited_used_bytes' | 'last_seen_at' | 'created_at'
-const sort = ref<SortKey>('name')
+const sort = ref<SortKey>('expires_at')
 const descending = ref(false)
 const sortOptions: { label: string; value: SortKey }[] = [
   { label: 'По имени', value: 'name' },
@@ -128,7 +123,7 @@ const sortedUsers = computed(() => {
   const direction = descending.value ? -1 : 1
   const key = sort.value
   const missing = (n: number | null | undefined) => n == null || (key !== 'limited_used_bytes' && !n)
-  return props.users.filter(u => visible.value.has(u.id) || editedUsers.value.has(u.id) || openUsers.value.has(u.id)).sort((a, b) => {
+  return props.users.filter(u => visible.value.has(u.id) || editedUsers.value.has(u.id) || openUser.value === u.id).sort((a, b) => {
     if (key !== 'name') {
       const first = a[key], second = b[key]
       if (missing(first) !== missing(second)) return missing(first) ? 1 : -1
@@ -182,10 +177,9 @@ function addUser() {
 function saveUser(user: User, changes: object) {
   return change(() => api('/users/' + user.id, 'PATCH', changes), 'Пользователь обновлён')
 }
-async function replaceKeys(u: User, key: 'MAIN' | 'LIMITED' | 'both') {
-  const label = key === 'both' ? 'оба UUID' : 'UUID ' + key
-  if (await ask('Заменить ' + label + ' у пользователя «' + u.name + '»? Старые ключи перестанут работать.', 'Заменить')) {
-    await saveUser(u, { reset_main: key !== 'LIMITED', reset_limited: key !== 'MAIN' })
+async function replaceKey(u: User, key: 'MAIN' | 'LIMITED') {
+  if (await ask('Заменить UUID ' + key + ' у пользователя «' + u.name + '»? Старый ключ перестанет работать.', 'Заменить')) {
+    await saveUser(u, key === 'MAIN' ? { reset_main: true } : { reset_limited: true })
   }
 }
 async function resetUsage(u: User) {
@@ -247,12 +241,11 @@ async function deleteUser(u: User) {
     <div v-else class="user-columns" aria-hidden="true">
       <span>Пользователь</span><span>Срок</span><span>Расход LIMITED</span><span>Доступ</span><span>Ссылка</span>
     </div>
-    <details v-for="u in sortedUsers" v-show="visible.has(u.id)" :key="u.id" name="users" class="user-entry" @toggle="userToggle(u.id, $event)">
-      <summary class="user-summary">
+    <details v-for="u in sortedUsers" v-show="visible.has(u.id)" :key="u.id" class="user-entry" :open="openUser === u.id">
+      <summary class="user-summary" @click.prevent="openUser = openUser === u.id ? '' : u.id">
         <ChevronRight :size="16" />
         <span class="user-identity">
           <strong :title="u.name">{{ u.name }}</strong>
-          <small>{{ u.last_seen_at ? 'Xray ' + date.format(u.last_seen_at * 1000) : 'Нет активности Xray' }}</small>
         </span>
         <span class="user-time-left" :class="{ failed: expired(u) }" :title="u.expires_at ? date.format(u.expires_at * 1000) : ''">{{ timeLeft(u) }}</span>
         <span class="user-traffic" :class="{ exhausted: exhausted(u) }">
@@ -275,10 +268,10 @@ async function deleteUser(u: User) {
           :title="linkLabel(u)" :disabled="busy || loadingLink || !active(u) || !linkBase"
           @keydown.stop @click.stop.prevent="copySubscription(u)"><Link2 :size="17" /></Button>
       </summary>
-      <UserFields v-if="openUsers.has(u.id) || editedUsers.has(u.id)" :name="u.name" :sub-id="u.sub_id" :expires-at="u.expires_at"
+      <UserFields v-if="openUser === u.id || editedUsers.has(u.id)" :name="u.name" :sub-id="u.sub_id" :expires-at="u.expires_at"
         :limited-bytes="u.limited_bytes" :main="u.uuid" :limited="u.limited_uuid" :busy="busy"
-        @dirty="markEdited(u.id, $event)" @save="saveUser(u, $event)" @reset="replaceKeys(u, $event)">
-        <template #info><span v-if="u.created_at">Создан {{ date.format(u.created_at * 1000) }}</span></template>
+        @dirty="markEdited(u.id, $event)" @save="saveUser(u, $event)" @reset="replaceKey(u, $event)">
+        <template #info><span v-if="u.created_at" class="subtle">Создан {{ date.format(u.created_at * 1000) }}</span></template>
         <template #usage>
           <span v-if="u.limited_bytes && u.limited_used_bytes != null" :class="{ failed: exhausted(u) }">{{ exhausted(u) ? 'Квота исчерпана' : 'Осталось ' + formatBytes(u.limited_bytes - u.limited_used_bytes) }}</span>
           <span v-else>{{ u.limited_used_bytes == null ? 'Нет данных' : 'Расход ' + formatBytes(u.limited_used_bytes) }}</span>
@@ -288,7 +281,7 @@ async function deleteUser(u: User) {
         </template>
         <Button class="icon-button user-delete" type="button" title="Удалить пользователя" :aria-label="'Удалить пользователя ' + u.name" :disabled="busy" @click="deleteUser(u)"><Trash2 :size="16" /></Button>
       </UserFields>
-      <UserActivity v-if="openUsers.has(u.id) && visible.has(u.id)" :nodes="nodes" :user="u.id" :name="u.name" :limit="u.limited_bytes" :used="u.limited_used_bytes" />
+      <UserActivity v-if="openUser === u.id && visible.has(u.id)" :nodes="nodes" :user="u.id" :name="u.name" :limit="u.limited_bytes" :used="u.limited_used_bytes" />
     </details>
   </section>
 </template>
