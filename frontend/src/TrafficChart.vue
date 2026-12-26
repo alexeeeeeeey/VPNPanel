@@ -1,13 +1,8 @@
 <script setup lang="ts">
+import { formatBytes } from './traffic'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
-function formatBytes(value: number) {
-  const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ']
-  const index = Math.min(4, Math.max(0, Math.floor(Math.log2(value || 1) / 10)))
-  return new Intl.NumberFormat('ru', { maximumFractionDigits: 1 }).format(value / 1024 ** index) + ' ' + units[index]
-}
-
 const props = withDefaults(
   defineProps<{
     points:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { formatBytes as bytes } from './traffic'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
-import Notice from "./Notice.vue"
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ZoomOut } from 'lucide-vue-next'
 import uPlot from 'uplot'
@@ -77,12 +77,6 @@ const data = computed<[number[], number[]]>(() => {
   return [times, values]
 })
 const total = computed(() => data.value[1].reduce((sum, n) => sum + n, 0))
-const number = new Intl.NumberFormat('ru', { maximumFractionDigits: 2 })
-function bytes(n: number) {
-  const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ', 'ПиБ']
-  const unit = Math.min(units.length - 1, Math.floor(Math.log2(n || 1) / 10))
-  return number.format(n / 1024 ** unit) + ' ' + units[unit]
-}
 const dateOptions = { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit' } as const
 const day = new Intl.DateTimeFormat('ru', dateOptions)
 const hour = new Intl.DateTimeFormat('ru', { ...dateOptions, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -180,7 +174,7 @@ onBeforeUnmount(() => { observer.disconnect(); plot?.destroy() })
     </div>
     <div class="history-reading">
       <span>{{ readout }}</span>
-      <Notice :text="error" error />
+      <span v-if="error" role="alert" class="failed">{{ error }}</span>
       <span v-if="!history && !error">Загрузка…</span>
       <span v-else-if="history && !total">Нет записанного трафика</span>
     </div>

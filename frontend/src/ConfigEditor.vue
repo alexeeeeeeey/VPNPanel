@@ -191,7 +191,7 @@ picker.onChange(async files => {
   const file = files?.[0]
   if (!file || (dirty.value && !await ask('Заменить изменения содержимым файла?'))) return
   return run(async () => {
-    if (file.size > 2 * 1024 * 1024) throw new Error('Файл больше 2 МиБ')
+    if (file.size > 2 * 1024 * 1024) throw new Error('Файл больше 2 МБ')
     body.value = await file.text()
     if (named.value && !name.value) name.value = file.name.replace(/\.json$/i, '').slice(0, 120)
   })

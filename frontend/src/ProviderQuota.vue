@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes } from './traffic'
 import InputNumber from 'primevue/inputnumber'
 import Button from 'primevue/button'
 import ProgressBar from 'primevue/progressbar'
@@ -36,12 +37,7 @@ const days = [{ label: 'Вручную', value: 0 }, ...Array.from({ length: 31 
 const since = computed(() => new Date(props.quota.since * 1000).toLocaleString('ru-RU', {
   timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short',
 }))
-const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 })
-function volume(bytes: number) {
-  if (bytes >= TB) return number.format(bytes / TB) + ' ТБ'
-  if (bytes >= GB) return number.format(bytes / GB) + ' ГБ'
-  return number.format(bytes / 1e6) + ' МБ'
-}
+const volume = (bytes: number) => formatBytes(bytes, 1000)
 function edit() {
   const q = props.quota
   unit.value = q.limit_bytes >= TB ? TB : GB
@@ -98,14 +94,14 @@ async function submit() {
       <form class="dialog-fields" @submit.prevent="submit">
         <div class="adjust">
           <label>Лимит (0 без лимита)
-            <InputNumber v-model="limit" locale="ru-RU" :use-grouping="false" :max-fraction-digits="12" :min="0" :max="Number.MAX_SAFE_INTEGER / unit" required :disabled="busy || !online" />
+            <InputNumber v-model="limit" locale="ru-RU" :use-grouping="false" :max-fraction-digits="1" :min="0" :max="Number.MAX_SAFE_INTEGER / unit" required :disabled="busy || !online" />
           </label>
           <Select :model-value="unit" aria-label="Единицы трафика" :disabled="busy || !online" :options="units"
             option-label="label" option-value="value" @update:model-value="changeUnit" checkmark />
         </div>
         <div class="adjust">
           <label>Расход, {{ unit === TB ? 'ТБ' : 'ГБ' }}
-            <InputNumber v-model="used" locale="ru-RU" :use-grouping="false" :max-fraction-digits="12" :min="0" :max="Number.MAX_SAFE_INTEGER / unit" :placeholder="'Не менять (' + volume(quota.used_bytes) + ')'" :disabled="busy || !online" />
+            <InputNumber v-model="used" locale="ru-RU" :use-grouping="false" :max-fraction-digits="1" :min="0" :max="Number.MAX_SAFE_INTEGER / unit" :placeholder="'Не менять (' + volume(quota.used_bytes) + ')'" :disabled="busy || !online" />
           </label>
           <Button type="button" class="icon-button" aria-label="Обнулить расход при сохранении" title="Обнулить расход при сохранении" :disabled="busy || !online" @click="used = 0"><RotateCcw :size="16" /></Button>
         </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes } from './traffic'
 import Select from 'primevue/select'
 import { computed, ref } from 'vue'
 import { ArrowDownLeft, ArrowUpRight, Cpu, HardDrive } from 'lucide-vue-next'
@@ -21,13 +22,7 @@ const cpuPoints = computed<[number[], (number | null)[]]>(() => [timestamps.valu
 const memoryPoints = computed<[number[], (number | null)[]]>(() => [timestamps.value, visible.value.map(sample => sample.memory)])
 const trafficPoints = computed<[number[], (number | null)[], (number | null)[]]>(() => [timestamps.value, visible.value.map(sample => sample.rx), visible.value.map(sample => sample.tx)])
 const percent = (value?: number | null) => value == null ? '-' : Math.round(value) + ' %'
-const gib = (bytes: number) => (bytes / 1024 ** 3).toFixed(1) + ' ГиБ'
-function speed(bytes?: number | null) {
-  if (bytes == null) return '-'
-  if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' МиБ/с'
-  if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' КиБ/с'
-  return Math.round(bytes) + ' Б/с'
-}
+const speed = (bytes?: number | null) => bytes == null ? '-' : formatBytes(bytes) + '/с'
 </script>
 
 <template>
@@ -46,7 +41,7 @@ function speed(bytes?: number | null) {
       <div class="section-header">
         <div>
           <h2><HardDrive :size="17" /> Память</h2>
-          <p v-if="latest?.memory != null && memoryTotal">{{ gib(memoryTotal * latest.memory / 100) }} из {{ gib(memoryTotal) }}</p>
+          <p v-if="latest?.memory != null && memoryTotal">{{ formatBytes(memoryTotal * latest.memory / 100) }} из {{ formatBytes(memoryTotal) }}</p>
         </div>
         <strong>{{ percent(latest?.memory) }}</strong>
       </div>
