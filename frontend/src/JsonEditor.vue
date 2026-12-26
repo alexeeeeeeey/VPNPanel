@@ -8,8 +8,8 @@ import { openSearchPanel } from '@codemirror/search'
 import { linter, lintGutter } from '@codemirror/lint'
 import type { CompletionContext } from '@codemirror/autocomplete'
 import { json, jsonLanguage, jsonParseLinter } from '@codemirror/lang-json'
-import { indentUnit, syntaxHighlighting } from '@codemirror/language'
-import { oneDarkHighlightStyle } from '@codemirror/theme-one-dark'
+import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
 import { builtinHints } from './configDefaults'
 import { formatJSON } from './jsonFormat'
 import { useNotify } from './notices'
@@ -43,8 +43,14 @@ function command(action: 'find' | 'format' | 'undo' | 'redo') {
 }
 defineExpose({ command })
 
+const jsonHighlight = HighlightStyle.define([
+  { tag: tags.propertyName, color: 'var(--text)' },
+  { tag: tags.string, color: 'var(--accent)' },
+  { tag: [tags.number, tags.bool, tags.null], color: '#e5c07b' },
+  { tag: tags.separator, color: 'var(--muted)' },
+])
 const extensions = [
-  json(), syntaxHighlighting(oneDarkHighlightStyle), EditorView.lineWrapping, indentUnit.of('  '),
+  json(), syntaxHighlighting(jsonHighlight), EditorView.lineWrapping, indentUnit.of('  '),
   EditorState.phrases.of({ Find: 'Поиск', Replace: 'Замена', next: 'Далее', previous: 'Назад', all: 'Все',
     replace: 'Заменить', 'replace all': 'Заменить все', 'match case': 'Регистр', regexp: 'Регулярное выражение',
     'by word': 'Слово целиком', close: 'Закрыть', 'Go to line': 'Перейти к строке' }),
@@ -59,6 +65,9 @@ const extensions = [
     '.cm-scroller': { overflow: 'auto' },
     '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#ffffff08' },
     '.cm-cursor': { borderLeftColor: 'var(--accent)' },
+    '&.cm-focused .cm-matchingBracket, .cm-selectionMatch, .cm-searchMatch': { backgroundColor: 'var(--accent-surface)' },
+    '.cm-searchMatch-selected': { backgroundColor: 'var(--accent-border)' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selected)' },
   }, { dark: true }),
 ]
 </script>

@@ -16,7 +16,8 @@
   --muted: #b4b4b4;
   --accent: #ff91c4;
   --accent-hover: #ffb1d6;
-  --positive: #92d8b8;
+  --accent-surface: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --accent-border: color-mix(in srgb, var(--accent) 35%, var(--surface));
   --error: #ff9a94;
   color: var(--text);
   background: #050505;
@@ -173,7 +174,7 @@ p {
   background: currentColor;
   border-radius: 50%;
 }
-.status-pill.running { color: var(--positive); border-color: #375448; background: #20302b; }
+.status-pill.running { color: var(--accent); border-color: var(--accent-border); background: var(--accent-surface); }
 .status-pill.error,
 .failed {
   color: var(--error) !important;
@@ -336,7 +337,7 @@ button:disabled { opacity: .45; }
 .node-label small { color: var(--muted); margin-top: 3px; }
 .node-mini { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
 .node-mini i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.node-mini.is-online { color: #a9c6ae; }
+.node-mini.is-online { color: var(--accent); }
 .node-mini.is-offline { color: var(--error); }
 
 .user-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
@@ -354,7 +355,6 @@ input[readonly] { color: #d6d6d6; }
 .user-filters button { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 7px; color: var(--muted); font-size: 13px; }
 .user-filters button:hover { background: var(--hover); }
 .user-filters button[aria-pressed=true] { color: var(--text); background: var(--selected); }
-.user-filters button span { font-variant-numeric: tabular-nums; color: var(--accent); }
 .link-status { padding: 10px 16px; border-bottom: 1px solid var(--edge); }
 .users-panel { overflow: hidden; isolation: isolate; container-type: inline-size; }
 .user-entry + .user-entry, .user-columns + .user-entry { border-top: 1px solid var(--edge); }
@@ -390,7 +390,7 @@ input[readonly] { color: #d6d6d6; }
 .exhausted .usage-value { color: var(--error); }
 .user-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .user-state { color: var(--muted); font-size: 13px; white-space: nowrap; }
-.user-state.is-active { color: var(--positive); }
+.user-state.is-active { color: var(--accent); }
 @media (max-width: 600px) {
   .user-toolbar { grid-template-columns: minmax(0,1fr) auto auto; }
   .user-toolbar .search-field { grid-column: 1 / -1; }
@@ -545,7 +545,7 @@ html:has(.editor-expanded) { overflow: hidden; }
 .config-list .template-item { height: 44px; min-width: 0; padding: 0 4px 0 12px; border: 1px solid transparent; border-radius: 8px; }
 
 .template-item:hover { background: var(--hover); }
-.template-item.template-selected { border-color: #555; background: var(--selected); color: var(--accent); }
+.template-item.template-selected { border-color: var(--accent); }
 .config-settings form { display: grid; gap: 12px; }
 @media (max-width: 1080px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
@@ -566,6 +566,7 @@ html:has(.editor-expanded) { overflow: hidden; }
 
 /* PrimeVue controls share the spacing and contrast of the editor. */
 .app-dark {
+  --p-primary-700: var(--accent-border);
   --p-primary-color: var(--accent);
   --p-primary-active-color: var(--accent);
   --p-surface-950: var(--field);
@@ -609,6 +610,14 @@ html:has(.editor-expanded) { overflow: hidden; }
 .p-dialog-content { padding: 0 20px 20px; }
 .p-dialog-mask { background: #000a; }
 .p-toast { max-width: calc(100vw - 32px); pointer-events: none; }
+.p-toast-message-success {
+  --p-toast-success-background: var(--accent-surface);
+  --p-toast-success-border-color: var(--accent-border);
+  --p-toast-success-color: var(--accent);
+  --p-toast-success-shadow: 0 4px 12px #0007;
+  --p-toast-success-close-button-focus-ring-color: var(--accent);
+  --p-toast-success-close-button-hover-background: var(--hover);
+}
 .p-toast-message { pointer-events: auto; overflow-wrap: anywhere; }
 .p-toast-summary { font-size: 14px; font-weight: 500; }
 .p-select {
