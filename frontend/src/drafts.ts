@@ -6,8 +6,8 @@ import { useConfirmation } from './confirm'
 type HasChanges = () => boolean
 const drafts: InjectionKey<Set<HasChanges>> = Symbol('drafts')
 
-export function useDraftGuard(local: HasChanges) {
-  const checks = new Set<HasChanges>([local])
+export function useDraftGuard() {
+  const checks = new Set<HasChanges>()
   provide(drafts, checks)
   const ask = useConfirmation()
   const changed = () => [...checks].some(check => check())

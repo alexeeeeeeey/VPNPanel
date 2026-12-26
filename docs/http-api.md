@@ -29,6 +29,7 @@
 | `GET /nodes`, `POST /nodes` | Список узлов и добавление подключения |
 | `PUT /nodes/{id}`, `DELETE /nodes/{id}` | Изменить или удалить подключение; `PUT /nodes/local` задаёт своё имя и URL |
 | `/nodes/{id}/{endpoint}` | Переслать разрешённый запрос соседу |
+| `GET /settings` | Адрес слушателя панели, базовый путь и адрес API Xray из параметров запуска |
 | `GET /status` | Метрики, идентичность, версия панели, состояние Xray и счётчик провайдера |
 | `GET /provider-quota`, `PUT /provider-quota` | Прочитать и настроить [лимит узла](metrics.md) |
 | `GET /update`, `GET /update-status`, `POST /update` | Проверка релиза, чтение состояния и запуск установки |

@@ -181,6 +181,8 @@ func main() {
 	sample := metrics.NewSampler(ctx, filepath.Dir(*dbPath), s, meter)
 	r := httpapi.New(httpapi.Dependencies{
 		Store:         s,
+		Listen:        listener.Addr().String(),
+		BasePath:      prefix,
 		Subscriptions: subscriptions,
 		Sample:        sample,
 		Provider:      meter,

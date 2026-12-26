@@ -1,22 +1,22 @@
 <script setup lang="ts">
-import InputNumber from 'primevue/inputnumber'
+import UserQuota from './UserQuota.vue'
+import CopyField from './CopyField.vue'
 import { useDraft } from './drafts'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import { computed, ref, watch } from 'vue'
-import { ChevronRight, RotateCcw, Save, Undo2 } from 'lucide-vue-next'
+import { ChevronDown, KeyRound, RotateCcw, Save, Undo2 } from 'lucide-vue-next'
 import SubIdField from './SubIdField.vue'
 import ExpiryField from './ExpiryField.vue'
 
 const props = defineProps<{ name: string; subId: string; expiresAt: number; limitedBytes: number; main: string; limited: string; busy: boolean }>()
-type Changes = { name?: string; sub_id?: string; expires_at?: number; reset_main?: boolean; reset_limited?: boolean; limited_bytes?: number }
+type Changes = { name?: string; sub_id?: string; expires_at?: number; limited_bytes?: number }
+const showKeys = ref(false)
 const name = ref(props.name)
 watch(() => props.name, value => { name.value = value })
-const emit = defineEmits<{ save: [changes: Changes]; dirty: [value: boolean]; reset: [target: 'MAIN' | 'LIMITED'] }>()
-const bytesPerGiB = 1024 ** 3
-const limitGiB = ref<number | null>(props.limitedBytes ? props.limitedBytes / bytesPerGiB : null)
-const limitBytes = computed(() => Math.round(Number(limitGiB.value) * bytesPerGiB))
-watch(() => props.limitedBytes, value => { limitGiB.value = value ? value / bytesPerGiB : null })
+const emit = defineEmits<{ save: [changes: Changes]; dirty: [value: boolean]; reset: [target: 'MAIN' | 'LIMITED' | 'both'] }>()
+const limitBytes = ref(props.limitedBytes)
+watch(() => props.limitedBytes, value => { limitBytes.value = value })
 
 const subId = ref(props.subId)
 const expiry = ref(props.expiresAt)
@@ -32,7 +32,7 @@ function discard() {
   name.value = props.name
   subId.value = props.subId
   expiry.value = props.expiresAt
-  limitGiB.value = props.limitedBytes ? props.limitedBytes / bytesPerGiB : null
+  limitBytes.value = props.limitedBytes
 }
 
 function save() {
@@ -48,29 +48,35 @@ function save() {
 
 <template>
   <form class="card user-fields user-edit" @submit.prevent="save">
-    <div class="user-identity-fields">
-      <label>Имя<InputText v-model.trim="name" maxlength="120" required :disabled="busy" /></label>
-      <SubIdField v-model="subId" :original="props.subId" :disabled="busy" />
-      <label>Квота в месяц, ГиБ<InputNumber v-model="limitGiB" locale="ru-RU" :use-grouping="false" :max-fraction-digits="12" :min="0" :max="Number.MAX_SAFE_INTEGER / bytesPerGiB" placeholder="Без лимита" :disabled="busy" /></label>
+    <div class="section-header full">
+      <h2>Параметры</h2>
+      <span class="subtle"><slot name="info" /></span>
+    </div>
+    <label>Имя<InputText v-model.trim="name" maxlength="120" required :disabled="busy" /></label>
+    <SubIdField v-model="subId" :original="props.subId" :disabled="busy" />
+    <div class="user-quota">
+      <UserQuota v-model="limitBytes" :initial="limitedBytes" :disabled="busy" />
+      <div class="quota-actions subtle"><slot name="usage" /></div>
     </div>
     <ExpiryField v-model="expiry" :disabled="busy" />
-    <div class="user-controls">
-      <details class="user-uuids">
-        <summary><ChevronRight :size="14" />UUID</summary>
-        <div class="uuid-fields">
-
-          <div v-for="target in (['MAIN', 'LIMITED'] as const)" :key="target" class="sub-id-field">
-            <label>{{ target }}<InputText :model-value="target === 'MAIN' ? main : limited" readonly /></label>
-            <Button class="icon-button" type="button" :disabled="busy" :title="'Сбросить UUID ' + target"
-              :aria-label="'Сбросить UUID ' + target" @click="emit('reset', target)"><RotateCcw :size="16" /></Button>
-          </div>
-        </div>
-      </details>
+    <div class="user-controls full">
+      <Button class="secondary user-keys" type="button" :aria-expanded="showKeys" @click="showKeys = !showKeys">
+        <KeyRound :size="16" />Ключи UUID<ChevronDown :size="14" />
+      </Button>
       <div class="user-actions">
         <Button v-if="dirty" type="button" class="icon-button" title="Отменить правки" aria-label="Отменить правки" :disabled="busy" @click="discard"><Undo2 :size="16" /></Button>
         <Button type="submit" v-if="dirty" class="primary" aria-label="Сохранить" title="Сохранить" :disabled="busy"><Save :size="16" /><span class="action-text">Сохранить</span></Button>
         <slot />
       </div>
+    </div>
+    <div v-if="showKeys" class="user-uuids full">
+      <div class="uuid-fields">
+        <CopyField v-for="target in (['MAIN', 'LIMITED'] as const)" :key="target" :label="target" :value="target === 'MAIN' ? main : limited">
+          <Button class="icon-button" type="button" :disabled="busy" :title="'Сбросить UUID ' + target"
+            :aria-label="'Сбросить UUID ' + target" @click="emit('reset', target)"><RotateCcw :size="16" /></Button>
+        </CopyField>
+      </div>
+      <Button class="secondary" type="button" :disabled="busy" @click="emit('reset', 'both')"><RotateCcw :size="16" />Сбросить оба UUID</Button>
     </div>
   </form>
 </template>

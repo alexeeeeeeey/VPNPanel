@@ -1,32 +1,26 @@
 <script setup lang="ts">
-import InputNumber from 'primevue/inputnumber'
 import { useConfirmation } from './confirm'
 import Button from 'primevue/button'
-import InputText from 'primevue/inputtext'
 import ToggleSwitch from 'primevue/toggleswitch'
 import Select from 'primevue/select'
 import Notice from './Notice.vue'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowDownToLine, ArrowDown, ArrowUp, CalendarDays, CaseSensitive, RotateCcw, Trash2, Server, ChevronRight, Plus, RefreshCw, Users } from 'lucide-vue-next'
+import { ArrowDownToLine, Server, RefreshCw } from 'lucide-vue-next'
+import { formatBytes } from './traffic'
+import type { User } from './UserList.vue'
 import { useDraftGuard } from './drafts'
 import { useRoute } from 'vue-router'
 import { api } from './api'
-import FormDialog from './FormDialog.vue'
 import NodeMetrics from './NodeMetrics.vue'
 import ProviderQuota from './ProviderQuota.vue'
 import { xrayStates, type ProviderQuota as Quota, type QuotaSettings } from './providerQuota'
 import UsageHistory from './UsageHistory.vue'
-import SubIdField from './SubIdField.vue'
-
+const UserList = defineAsyncComponent(() => import('./UserList.vue'))
+const Settings = defineAsyncComponent(() => import('./Settings.vue'))
 const ConfigEditor = defineAsyncComponent(() => import('./ConfigEditor.vue'))
 const Servers = defineAsyncComponent(() => import('./Servers.vue'))
-const Subscriptions = defineAsyncComponent(() => import('./Subscriptions.vue'))
-const ExpiryField = defineAsyncComponent(() => import('./ExpiryField.vue'))
-const UserFields = defineAsyncComponent(() => import('./UserFields.vue'))
-const UserActivity = defineAsyncComponent(() => import('./UserActivity.vue'))
 const NodeLogs = defineAsyncComponent(() => import('./NodeLogs.vue'))
 
-type User = { id: string; name: string; uuid: string; limited_uuid: string; enabled: boolean; sub_id: string; expires_at: number; created_at: number; limited_bytes: number; limited_used_bytes?: number | null; total_main: number; total_limited: number; quota_limited: number; last_seen_at: number; subscription_last_seen_at: number; device_count: number; unknown_client_count: number }
 type Template = { id: string; name: string; kind: 'client' | 'server'; body: string }
 const ask = useConfirmation()
 const users = ref<User[]>([]), templates = ref<Template[]>([])
@@ -41,64 +35,23 @@ const selfNode = ref({ id: '', name: 'Этот узел', url: '' })
 const trafficNodes = computed(() => [selfNode.value, ...inventoryItems.value].filter(node => node.id))
 const selectedNode = ref(localStorage.getItem('vpnpanel.node') || 'local')
 const inventoryError = ref('')
+let inventoryGeneration = 0
 const nodeStates = ref<Record<string, { online: boolean; status?: NodeStatus; history: MetricSample[] }>>({})
 const now = ref(Date.now())
-const openUsers = ref(new Set<string>())
-const editedUsers = ref(new Set<string>())
-function markEdited(id: string, dirty: boolean) {
-  if (dirty) editedUsers.value.add(id)
-  else editedUsers.value.delete(id)
-}
-function userToggle(id: string, event: Event) {
-  if ((event.target as HTMLDetailsElement).open) openUsers.value.add(id)
-  else openUsers.value.delete(id)
-}
 const isExpired = (user: User) => user.expires_at > 0 && user.expires_at * 1000 <= now.value
-const userSearch = ref('')
-const userSort = ref<'name' | 'days'>('name')
-const sortDescending = ref(false)
-const sortLabel = computed(() => userSort.value === 'name' ? 'По имени. Переключить на срок' : 'По сроку. Переключить на имя')
-const directionLabel = computed(() => sortDescending.value ? 'По убыванию. Сортировать по возрастанию' : 'По возрастанию. Сортировать по убыванию')
-const nameOrder = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
-const sortedUsers = computed(() => {
-  return [...users.value].sort((a, b) => {
-    if (userSort.value === 'days') {
-      // No-expiry users stay at the end in either direction.
-      if (!a.expires_at && b.expires_at) return 1
-      if (a.expires_at && !b.expires_at) return -1
-      const difference = a.expires_at - b.expires_at
-      if (difference) return sortDescending.value ? -difference : difference
-    }
-    const difference = nameOrder.compare(a.name, b.name) || a.id.localeCompare(b.id)
-    return sortDescending.value ? -difference : difference
-  })
-})
-const visibleUsers = computed(() => {
-  const query = userSearch.value.trim().toLocaleLowerCase('ru')
-  return new Set(sortedUsers.value.filter(user => !query || user.name.toLocaleLowerCase('ru').includes(query) || user.sub_id.toLowerCase().includes(query)).map(user => user.id))
-})
-function timeLeft(user: User) {
-  if (!user.expires_at) return 'Без срока'
-  const days = Math.max(0, Math.ceil((user.expires_at * 1000 - now.value) / 86_400_000))
-  return days + ' дн.'
-}
-const userDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })
-const trafficSize = (bytes: number) => new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 3 }).format(bytes / 1024 ** 3) + ' ГиБ'
 const route = useRoute()
-const tab = computed(() => route.name as 'overview' | 'logs' | 'configs' | 'clients' | 'users' | 'subscriptions' | 'servers')
+const tab = computed(() => route.name as 'overview' | 'logs' | 'configs' | 'clients' | 'users' | 'servers' | 'settings')
 type NodeStatus = { provider_quota?: Quota; xray_state: string; xray_enabled?: boolean; node_id: string; node_name: string; hostname: string; interfaces: { name: string; addresses: string[] }[]; disk_free: number; disk_total: number; sampled_at: number; rx: number | null; tx: number | null; cores: number; version: string; uptime: number; cpu: number | null; memory: number | null; memory_total: number }
 const node = computed(() => nodeStates.value[selectedNode.value]?.status)
 const editor = ref<InstanceType<typeof ConfigEditor>>()
 const loaded = ref(false)
-const addingUser = ref(false)
-const newLimit = ref<number | null>(null)
+const stateError = ref('')
+const needsState = computed(() => ['users', 'configs', 'clients', 'overview'].includes(tab.value))
 const runtimeError = ref('')
-useDraftGuard(() => addingUser.value && !!(userName.value || newSubID.value || newExpiry.value || newLimit.value))
+useDraftGuard()
 watch(tab, () => {
-  closeAddUser()
-  openUsers.value.clear()
-  editedUsers.value.clear()
   runtimeError.value = ''
+  if (needsState.value && !readOnly.value && !busy.value) void run(refresh)
 })
 function nodeLabel(id: string) {
   return id === 'local' ? selfNode.value.name : inventoryItems.value.find(item => item.id === id)?.name || id
@@ -193,7 +146,7 @@ async function pollStatus() {
   if (!disposed && !busy.value) {
     try {
       await refreshInventory()
-      if (!busy.value && !readOnly.value) await refresh()
+      if (!busy.value && !readOnly.value && needsState.value) await refresh()
       if (tab.value === 'configs') {
         const target = selectedNode.value
         const runtime = await api<{error?:string}>('/runtime','GET',undefined,target)
@@ -208,16 +161,7 @@ const uptime = computed(() => {
   if (seconds == null) return '-'
   return seconds < 60 ? seconds + ' с' : Math.floor(seconds / 3600) + ' ч ' + Math.floor(seconds % 3600 / 60) + ' мин'
 })
-const userName = ref(''), error = ref(''), notice = ref(''), busy = ref(false)
-const newSubID = ref('')
-const newExpiry = ref(0)
-async function saveUser(u: User, changes: { name?: string; sub_id?: string; expires_at?: number; reset_main?: boolean; reset_limited?: boolean; limited_bytes?: number }) {
-  await run(async () => {
-    await api('/users/' + u.id, 'PATCH', changes)
-    await refresh()
-    notice.value = 'Пользователь обновлён'
-  })
-}
+const error = ref(''), notice = ref(''), busy = ref(false)
 const activeUsers = computed(() => configUsers.value.filter(u => u.enabled && !isExpired(u)))
 const clientUsers = computed(() => users.value.filter(u => u.enabled && !isExpired(u)))
 async function run(action: () => Promise<void>) {
@@ -229,8 +173,16 @@ type State = {users: User[]; templates: Template[]}
 let generation = 0
 async function refresh() {
   const request = ++generation
-  const state = await api<State>('/state')
+  let state: State
+  try {
+    state = await api<State>('/state')
+  } catch (cause) {
+    if (request === generation) stateError.value = loaded.value ? 'Данные могли устареть' : 'Не удалось загрузить данные'
+    if (needsState.value) throw cause
+    return
+  }
   if (request !== generation || disposed) return
+  stateError.value = ''
   users.value = state.users
   templates.value = state.templates
   loaded.value = true
@@ -247,38 +199,13 @@ async function selectNode(id: string, force = false) {
   localStorage.setItem('vpnpanel.node', id)
   configUsers.value = []
   runtimeError.value = ''
-  await run(refresh)
-}
-function closeAddUser() {
-  addingUser.value = false
-  userName.value = ''; newSubID.value = ''; newExpiry.value = 0; newLimit.value = null
-}
-async function addUser() { await run(async () => {
-  await api('/users', 'POST', { name: userName.value.trim(), sub_id: newSubID.value, expires_at: newExpiry.value, limited_bytes: Math.round(Number(newLimit.value) * 1024 ** 3) })
-  closeAddUser()
-  userSearch.value = ''
-  await refresh()
-  notice.value = 'Пользователь добавлен'
-}) }
-async function toggle(u: User) { await run(async () => {
-  await api('/users/' + u.id, 'PATCH', { enabled: !u.enabled }); await refresh()
-}) }
-async function resetUserUUIDs(u: User, target: 'MAIN' | 'LIMITED' | 'both' = 'both') {
-  const label = target === 'both' ? 'оба UUID' : 'UUID ' + target
-  if (busy.value || !await ask('Заменить ' + label + ' у пользователя «' + u.name + '»? Старые ключи перестанут работать.', 'Заменить')) return
-  await saveUser(u, { reset_main: target !== 'LIMITED', reset_limited: target !== 'MAIN' })
-}
-async function deleteUser(u: User) {
-  if (busy.value || !await ask('Удалить пользователя «' + u.name + '»? Его ссылка подписки перестанет работать.')) return
-  await run(async () => {
-    await api('/users/' + u.id, 'DELETE')
-    await refresh()
-    notice.value = 'Пользователь удалён'
-  })
+  if (needsState.value && !readOnly.value && role.value) await run(refresh)
 }
 async function refreshInventory() {
+  const request = ++inventoryGeneration
   try {
     const inventory = await api<{ role: string; leader_public: string; connection: string; nodes: string[]; items: typeof inventoryItems.value; self: typeof selfNode.value; error: string }>('/nodes')
+    if (request !== inventoryGeneration || disposed) return
     role.value = inventory.role
     leaderPublic.value = inventory.leader_public
     connection.value = inventory.connection
@@ -287,6 +214,7 @@ async function refreshInventory() {
     selfNode.value = inventory.self
     inventoryError.value = inventory.error
   } catch {
+    if (request !== inventoryGeneration || disposed) return
     inventoryError.value = 'Не удалось загрузить список серверов'
   }
 }
@@ -306,14 +234,19 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
 
 <template>
 
-      <div v-if="readOnly" class="content">
+      <div v-if="!role" class="panel empty" role="status">
+        {{ inventoryError || 'Загрузка панели…' }}
+        <Button v-if="inventoryError" class="secondary" @click="refreshInventory">Повторить</Button>
+      </div>
+      <div v-else-if="readOnly" class="content readonly-node">
         <h1>{{ selfNode.name }}</h1>
         <p role="status">{{ role === 'worker' ? 'Обычный узел. Управление доступно на головном сервере.' : 'Идёт передача управления. Изменения временно заблокированы.' }}</p>
-        <NodeLogs v-if="tab === 'logs' && loaded" node="local" />
+        <NodeLogs v-if="tab === 'logs'" node="local" />
+        <RouterLink v-else class="text-link" to="/logs">Открыть логи узла</RouterLink>
       </div>
-      <div v-else-if="role" class="content">
+      <div v-else class="content">
         <header class="page-header">
-          <h1>{{ { overview: 'Обзор', logs: 'Логи', configs: 'Конфиг Xray', clients: 'Пользовательские конфиги', users: 'Пользователи', subscriptions: 'Подписки', servers: 'Серверы' }[tab] }}</h1>
+          <h1>{{ { overview: 'Обзор', logs: 'Логи', configs: 'Конфиг Xray', clients: 'Конфиги клиентов', settings: 'Настройки', users: 'Пользователи', servers: 'Серверы' }[tab] }}</h1>
           <Select v-if="tab === 'configs' || tab === 'logs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
             option-label="label" option-value="value" aria-label="Сервер Xray" :disabled="busy" checkmark
             :filter="nodes.length > 8" filter-placeholder="Поиск сервера" @update:model-value="selectNode" />
@@ -346,18 +279,22 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             </button>
           </div>
         </section>
-        <Notice :text="inventoryError" error />
-        <Notice :text="error" error /><Notice :text="notice" />
-        <NodeLogs v-if="tab === 'logs' && loaded" :key="selectedNode" :node="selectedNode" />
-        <Subscriptions v-if="tab === 'subscriptions'" :users="users.filter(u => !isExpired(u))" />
-        <Servers v-if="tab === 'servers'" :role="role" :leader-public="leaderPublic" :connection="connection" :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
+        <p v-if="inventoryError" role="alert" class="failed">{{ inventoryError }}</p>
+        <div v-if="stateError && needsState" class="load-error" role="alert">
+          {{ stateError }}<Button class="secondary" :disabled="busy" @click="run(refresh)">Повторить</Button>
+        </div>
+        <p v-else-if="!loaded && needsState && tab !== 'overview'" role="status">Загрузка…</p>
+        <Notice v-if="!stateError" :text="error" error /><Notice :text="notice" />
+        <NodeLogs v-if="tab === 'logs'" :key="selectedNode" :node="selectedNode" />
+        <Settings v-if="tab === 'settings'" :role="role" :leader-public="leaderPublic" :connection="connection" :self="selfNode" :refresh="inventoryChanged" />
+        <Servers v-if="tab === 'servers'" :role="role" :servers="inventoryItems" :self="selfNode" :states="nodeStates" @changed="inventoryChanged" />
         <template v-if="tab === 'overview'">
           <section class="panel card node-summary">
             <div class="section-header">
-              <h2><Server :size="19" /> {{ node?.hostname || 'Локальный узел' }}</h2>
+              <h2><Server :size="19" /> {{ node?.hostname || nodeLabel(selectedNode) }}</h2>
               <span class="status-pill" :class="{ running: online, error: online === false }"><i />{{ online == null ? 'Проверка' : online ? 'В сети' : 'Недоступен' }}</span>
             </div>
-            <dl>
+            <dl v-if="node || online !== false">
               <div><dt>VPNPanel</dt><dd>{{ node?.version || '-' }}</dd></div>
               <div>
                 <dt>Xray</dt>
@@ -369,9 +306,9 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
                 </dd>
               </div>
               <div><dt>Время работы панели</dt><dd>{{ uptime }}</dd></div>
-              <div><dt>Хранилище панели</dt><dd>{{ node?.disk_total ? ((node.disk_total - node.disk_free) / 1024 ** 3).toFixed(1) + ' / ' + (node.disk_total / 1024 ** 3).toFixed(1) + ' ГиБ' : '-' }}</dd></div>
+              <div><dt>Хранилище панели</dt><dd>{{ node?.disk_total ? formatBytes(node.disk_total - node.disk_free) + ' / ' + formatBytes(node.disk_total) : '-' }}</dd></div>
               <div><dt>Логические ЦП</dt><dd>{{ node?.cores ?? '-' }}</dd></div>
-              <div><dt>Активные пользователи</dt><dd>{{ activeUsers.length }} / {{ configUsers.length }}</dd></div>
+              <div><dt>Активные пользователи</dt><dd>{{ online && loaded ? activeUsers.length + ' / ' + configUsers.length : '-' }}</dd></div>
             </dl>
             <dl v-if="node?.interfaces?.length" class="interface-list" aria-label="IP-адреса интерфейсов">
               <div v-for="iface in node.interfaces" :key="iface.name">
@@ -381,7 +318,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             </dl>
           </section>
           <ProviderQuota v-if="node?.provider_quota" :key="selectedNode" :quota="node.provider_quota" :online="!!online" :save="saveQuota" />
-          <NodeMetrics :samples="samplesHistory" :online="online" :memory-total="node?.memory_total ?? 0" />
+          <p v-if="online === false && !node" role="status" class="subtle unavailable">Метрики узла недоступны</p>
+          <NodeMetrics v-else :samples="samplesHistory" :online="online" :memory-total="node?.memory_total ?? 0" />
           <UsageHistory class="panel traffic" :nodes="trafficNodes" />
         </template>
         <ConfigEditor v-if="loaded && (tab === 'configs' || tab === 'clients')"
@@ -389,66 +327,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
           :client="tab === 'clients'" :node="tab === 'clients' ? 'local' : selectedNode"
           :templates="templates" :users="clientUsers" :runtime="node?.xray_state"
           :runtime-error="tab === 'configs' ? runtimeError : ''" :refresh="() => run(refresh)" />
-        <template v-if="tab === 'users'">
-          <FormDialog v-if="addingUser" title="Добавить пользователя" :busy="busy" @close="closeAddUser">
-            <form class="dialog-fields" @submit.prevent="addUser">
-              <label>Имя<InputText v-model="userName" maxlength="120" required :disabled="busy" /></label>
-              <SubIdField v-model="newSubID" :disabled="busy" />
-              <label>Квота в месяц, ГиБ<InputNumber v-model="newLimit" locale="ru-RU" :use-grouping="false" :max-fraction-digits="12" :min="0" :max="Number.MAX_SAFE_INTEGER / 1024 ** 3" placeholder="Без лимита" :disabled="busy" /></label>
-              <ExpiryField v-model="newExpiry" :disabled="busy" />
-              <div class="dialog-actions"><Button type="submit" class="primary" :disabled="busy || !userName.trim()"><Plus :size="16" />Добавить</Button></div>
-            </form>
-          </FormDialog>
-          <div class="search-actions">
-            <label class="user-search"><span class="sr-only">Поиск пользователей</span><InputText v-model="userSearch" type="search" placeholder="Поиск по имени или Sub ID" /></label>
-            <Button class="icon-button" aria-label="Добавить пользователя" title="Добавить пользователя" :disabled="busy" @click="addingUser = true"><Plus :size="16" /></Button>
-            <Button class="icon-button" :title="sortLabel" :aria-label="sortLabel" @click="userSort = userSort === 'name' ? 'days' : 'name'">
-              <CaseSensitive v-if="userSort === 'name'" :size="18" /><CalendarDays v-else :size="16" />
-            </Button>
-            <Button class="icon-button" :aria-label="directionLabel" :title="directionLabel" @click="sortDescending = !sortDescending">
-              <ArrowDown v-if="sortDescending" :size="16" /><ArrowUp v-else :size="16" />
-            </Button>
-            <span class="subtle">{{ visibleUsers.size }} / {{ users.length }}</span>
-          </div>
-          <section class="panel users-panel">
-            <div v-if="!visibleUsers.size" class="empty"><Users :size="32" /><h2>{{ users.length ? 'Ничего не найдено' : 'Пока никого нет' }}</h2></div>
-            <details v-for="u in sortedUsers" v-show="visibleUsers.has(u.id)" :key="u.id" name="users" class="user-entry" @toggle="userToggle(u.id, $event)">
-              <summary class="user-summary">
-                <ChevronRight :size="16" />
-                <span class="user-identity">
-                  <strong>{{ u.name }}</strong>
-                  <small>{{ u.created_at ? 'Создан ' + userDate.format(u.created_at * 1000) : 'Дата создания неизвестна' }}<template v-if="u.device_count || u.unknown_client_count">, {{ u.device_count }} HWID<template v-if="u.unknown_client_count"> + {{ u.unknown_client_count }} без HWID</template></template></small>
-                </span>
-                <span class="subtle user-time-left">{{ timeLeft(u) }}</span>
-                <span class="user-traffic">
-                  <span v-if="u.limited_used_bytes != null" class="subtle">
-                    {{ trafficSize(u.limited_used_bytes) }} расход, {{ u.limited_bytes ? trafficSize(Math.max(0, u.limited_bytes - u.limited_used_bytes)) + ' остаток' : 'Без лимита' }}
-                  </span>
-                  <span v-else class="subtle">Нет данных, {{ u.limited_bytes ? trafficSize(u.limited_bytes) + ' лимит' : 'Без лимита' }}</span>
-                  <span class="traffic-meter" :class="{ 'traffic-meter-unknown': u.limited_used_bytes == null || !u.limited_bytes }"
-                    role="meter" aria-label="Расход лимита LIMITED" aria-valuemin="0" :aria-valuemax="u.limited_bytes"
-                    :aria-valuenow="u.limited_used_bytes == null ? undefined : Math.min(u.limited_used_bytes, u.limited_bytes)"
-                    :aria-valuetext="u.limited_used_bytes == null ? 'Нет данных' : undefined">
-                    <span v-if="u.limited_used_bytes != null && u.limited_bytes" :style="{ width: Math.min(100, 100 * u.limited_used_bytes / u.limited_bytes) + '%' }" />
-                  </span>
-                </span>
-                <span class="user-header-actions">
-                  <span class="user-state">{{ !u.enabled ? 'Отключён' : isExpired(u) ? 'Срок истёк' : 'Активен' }}</span>
-                  <ToggleSwitch :model-value="u.enabled" :aria-label="'Доступ пользователя ' + u.name"
-                    :disabled="busy" @click.stop @keydown.stop @update:model-value="toggle(u)" />
-                </span>
-              </summary>
-              <UserFields v-if="openUsers.has(u.id) || editedUsers.has(u.id)" @dirty="markEdited(u.id, $event)"
-                :name="u.name" :sub-id="u.sub_id" :expires-at="u.expires_at" :limited-bytes="u.limited_bytes" :main="u.uuid" :limited="u.limited_uuid" :busy="busy" @save="saveUser(u, $event)" @reset="resetUserUUIDs(u, $event)">
-                <Button class="secondary" type="button" title="Сбросить оба UUID" aria-label="Сбросить оба UUID" :disabled="busy" @click="resetUserUUIDs(u)">
-                  <RotateCcw :size="16" /><span class="action-text">Сбросить оба UUID</span>
-                </Button>
-                <Button class="icon-button user-delete" type="button" title="Удалить пользователя" :aria-label="'Удалить пользователя ' + u.name"
-                  :disabled="busy" @click="deleteUser(u)"><Trash2 :size="16" /></Button>
-              </UserFields>
-              <UserActivity :nodes="trafficNodes" v-if="openUsers.has(u.id)" :user="u.id" :name="u.name" :limit="u.limited_bytes" />
-            </details>
-          </section>
-        </template>
+        <UserList v-if="tab === 'users' && loaded" :users="users" :now="now" :nodes="trafficNodes" :refresh="refresh" />
       </div>
 </template>

@@ -17,6 +17,8 @@ import (
 
 type Dependencies struct {
 	Store         *store.Store
+	Listen        string
+	BasePath      string
 	Subscriptions *subscription.Service
 	Provider      *metrics.ProviderMeter
 	Sample        func() map[string]any
@@ -45,6 +47,11 @@ func New(deps Dependencies) *chi.Mux {
 	r.Route("/api", func(r chi.Router) {
 		r.Use(controlAccess(s))
 		mountNodes(r, s.DB)
+		r.Get("/settings", func(w http.ResponseWriter, req *http.Request) {
+			httpx.Write(w, 200, map[string]string{
+				"listen": deps.Listen, "base_path": deps.BasePath, "xray_api": deps.Collector.Address(),
+			})
+		})
 		mountControl(r, deps)
 		mountAssignment(r, s)
 		mountXrayConfig(r, s, deps.Collector.Address())

@@ -11,6 +11,7 @@ import './style.css'
 
 const router = createRouter({
   history: createWebHistory(new URL(document.baseURI).pathname),
+  scrollBehavior: (_, __, saved) => saved ?? { top: 0 },
   routes: [
     { path: '/', name: 'overview', component: Workspace },
     { path: '/configs', name: 'configs', component: Workspace },
@@ -18,7 +19,7 @@ const router = createRouter({
     { path: '/logs', name: 'logs', component: Workspace },
     { path: '/servers', name: 'servers', component: Workspace },
     { path: '/users', name: 'users', component: Workspace },
-    { path: '/subscriptions', name: 'subscriptions', component: Workspace },
+    { path: '/settings', name: 'settings', component: Workspace },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
