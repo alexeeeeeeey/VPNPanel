@@ -18,13 +18,21 @@ CREATE TABLE IF NOT EXISTS archives(id TEXT PRIMARY KEY,received INTEGER UNIQUE 
  CREATE TABLE IF NOT EXISTS archive_schedule(days INTEGER PRIMARY KEY,last INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS archive_source(id INTEGER PRIMARY KEY CHECK(id=1),checked INTEGER NOT NULL,digest TEXT NOT NULL,archive TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS recovery_target(id INTEGER PRIMARY KEY CHECK(id=1),secret BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS external_usage(user_id TEXT PRIMARY KEY,period TEXT,total INTEGER);
+CREATE TABLE IF NOT EXISTS external_usage(user_id TEXT PRIMARY KEY,period TEXT,total INTEGER,upload INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS node_sync(id TEXT PRIMARY KEY,checked INTEGER,error TEXT,metrics TEXT);
  CREATE TABLE IF NOT EXISTS receipts(epoch INTEGER PRIMARY KEY,signature BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS handoff(id INTEGER PRIMARY KEY CHECK(id=1),body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS accepted_commands(signature TEXT PRIMARY KEY,expires INTEGER NOT NULL);
  CREATE TRIGGER IF NOT EXISTS forget_sync AFTER DELETE ON panel_nodes BEGIN DELETE FROM node_sync WHERE id=OLD.id; END;
  INSERT OR IGNORE INTO control VALUES(1,'standalone','{}');`)
+	if err != nil {
+		return err
+	}
+	var hasUpload bool
+	err = s.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('external_usage') WHERE name='upload')").Scan(&hasUpload)
+	if err == nil && !hasUpload {
+		_, err = s.DB.Exec("ALTER TABLE external_usage ADD COLUMN upload INTEGER NOT NULL DEFAULT 0")
+	}
 	return err
 }
 func (s *Store) Notify() {

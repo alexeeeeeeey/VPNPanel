@@ -146,6 +146,7 @@ func TestUserTemplateWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = testRoutes(t.Context(), s)
+	sub = subscription.New(s, subscription.Settings{Enabled: true, Path: "/sub", Title: "VPN"})
 	if !bytes.Contains(request("GET", "/api/state", "", 200), []byte(user.LimitedUUID)) {
 		t.Fatal("credentials lost after reopening database")
 	}
@@ -173,7 +174,7 @@ func TestUserTemplateWorkflow(t *testing.T) {
 	request("PATCH", "/api/users/"+user.ID, `{"enabled":true}`, 200)
 	request("DELETE", "/api/users/"+user.ID, "", 200)
 	request("DELETE", "/api/users/"+user.ID, "", 404)
-	if w := readSubscription(); w.Code != 404 {
+	if w := readSubscription(); w.Code != 404 || w.Header().Get("Subscription-Userinfo") != "" {
 		t.Fatalf("deleted user can fetch subscription: %d", w.Code)
 	}
 	list, err = s.Users(t.Context())

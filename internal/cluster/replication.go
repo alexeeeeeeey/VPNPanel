@@ -210,7 +210,8 @@ func Receive(r *http.Request, s *store.Store, sub *subscription.Service) (reply,
 			if _, err = tx.Exec("DELETE FROM external_usage"); err != nil {
 				return out, err
 			}
-			if _, err = tx.Exec("INSERT INTO external_usage SELECT value->>0,value->>1,value->>2 FROM json_each(?)", string(in.Quota)); err != nil {
+			if _, err = tx.Exec(`INSERT INTO external_usage(user_id,period,total,upload)
+ SELECT value->>0,value->>1,value->>2,coalesce(value->>3,0) FROM json_each(?)`, string(in.Quota)); err != nil {
 				return out, err
 			}
 		}
@@ -341,7 +342,9 @@ func snapshot(ctx context.Context, s *store.Store, st State, p Peer, full bool) 
 	}
 	in.KnownActivity = digest(known)
 	var raw string
-	err = tx.QueryRow("SELECT json_group_array(json_array(user_id,period,total)) FROM (SELECT user_id,period,sum(limited_up+limited_down) total FROM xray_usage WHERE node_id<>? AND period=? GROUP BY user_id,period)", p.ID, store.BillingPeriod(time.Now())).Scan(&raw)
+	err = tx.QueryRow(`SELECT json_group_array(json_array(user_id,period,total,upload)) FROM (
+ SELECT user_id,period,sum(limited_up+limited_down) total,sum(limited_up) upload
+ FROM xray_usage WHERE node_id<>? AND period=? GROUP BY user_id,period)`, p.ID, store.BillingPeriod(time.Now())).Scan(&raw)
 	if err != nil {
 		return in, err
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"vpnpanel/internal/store"
+	"vpnpanel/internal/subscription"
 )
 
 func newPanel(t *testing.T) *store.Store {
@@ -129,6 +130,15 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 	users, err := offline.Users(ctx)
 	if err != nil || len(users) != 1 || users[0].Name != "Bob" || users[0].QuotaLimited != 15 {
 		t.Fatalf("wrong snapshot: %v %v", users, err)
+	}
+	if err = offline.AddTraffic(ctx, time.Now(), []store.TrafficDelta{{UserID: "u", LimitedDown: 7}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sub := subscription.New(offline, subscription.Settings{Enabled: true, Path: "/sub"})
+	w := httptest.NewRecorder()
+	sub.ServeHTTP(w, httptest.NewRequest("HEAD", "/sub/sub", nil))
+	if got := w.Header().Get("Subscription-Userinfo"); got != "upload=15; download=7; total=0; expire=0" {
+		t.Fatalf("wrong subscription usage after transfer: %q", got)
 	}
 	if _, err = send(ctx, old, q, packet{Chain: old.Chain}); err == nil {
 		t.Fatal("accepted obsolete leader")
