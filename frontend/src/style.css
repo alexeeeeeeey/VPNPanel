@@ -644,22 +644,13 @@ label:not(.metrics-period) > .p-select { width: 100%; margin-top: 6px; }
   .p-select { transition: none; }
 }
 .xray-control { display: flex; align-items: center; gap: 8px; }
-.config-hints { min-width: 0; overflow-wrap: anywhere; }
-.config-hints > p:first-child { margin-top: 0; }
-.config-hints > p + details { margin-top: 12px; }
-.config-hints a { color: var(--accent); text-decoration: underline; }
-.config-hints summary { font-weight: 600; cursor: pointer; font-size: 14px; }
-.config-hints p, .config-hints pre, .config-hints .secondary { margin-top: 12px; }
-.config-hints p { line-height: 1.5; }
-.config-hints p code, .config-hints pre { display: block; font: 13px/1.5 var(--mono); color: var(--accent); }
-.config-hints pre { white-space: pre-wrap; }
-.config-hints .secondary { width: 100%; }
-
 .confirm-action { width: min(420px, calc(100vw - 32px)); overflow-wrap: anywhere; }
 label > :is(.p-datepicker, .p-inputnumber, .p-password) { display: flex; margin-top: 6px; min-width: 0; width: 100%; }
 :is(.p-datepicker, .p-inputnumber, .p-password) input { min-width: 0; width: 100%; }
 .server-configs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.server-configs h2 { margin: 0; }
 .server-configs .editor-actions { flex-wrap: wrap; }
+.server-configs .editor-actions:empty { display: none; }
 .template-toolbar > .editor-actions { gap: 2px; min-width: 0; max-width: 100%; flex-wrap: wrap; }
 .template-toolbar > .editor-actions .icon-button { flex: 0 0 32px; width: 32px; height: 34px; }
 .editor-expanded .json-editor, .editor-expanded .cm-editor { height: 100%; }

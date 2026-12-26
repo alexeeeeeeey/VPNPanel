@@ -247,7 +247,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
       <div v-else class="content">
         <header class="page-header">
           <h1>{{ { overview: 'Обзор', logs: 'Логи', configs: 'Конфиг Xray', clients: 'Конфиги клиентов', settings: 'Настройки', users: 'Пользователи', servers: 'Серверы' }[tab] }}</h1>
-          <Select v-if="tab === 'configs' || tab === 'logs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
+          <Select v-if="tab === 'logs'" class="config-server" :model-value="selectedNode" :options="serverOptions"
             option-label="label" option-value="value" aria-label="Сервер Xray" :disabled="busy" checkmark
             :filter="nodes.length > 8" filter-placeholder="Поиск сервера" @update:model-value="selectNode" />
           <div v-if="tab === 'overview'" class="update-actions">
@@ -262,7 +262,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
             </Button>
           </div>
         </header>
-        <section v-if="tab === 'overview'" class="panel card node-picker" aria-label="Выбор сервера">
+        <section v-if="tab === 'overview' || tab === 'configs'" class="panel card node-picker" aria-label="Выбор сервера">
           <h2>Серверы</h2>
 
           <div class="node-options">

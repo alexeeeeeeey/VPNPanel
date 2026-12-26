@@ -9,7 +9,6 @@ import { useFileDialog } from '@vueuse/core'
 import { useDraft } from './drafts'
 import { api, renderConfig } from './api'
 import { useNotify } from './notices'
-import XrayStatsHint from './XrayStatsHint.vue'
 import ConfigHints from './ConfigHints.vue'
 import { defaultConfig } from './configDefaults'
 import ConfigLibrary from './ConfigLibrary.vue'
@@ -39,7 +38,7 @@ const clients = computed(() => props.templates.filter(t => t.kind === 'client'))
 const dirty = computed(() => saved.value && (saved.value.body !== body.value || saved.value.name !== name.value))
 const canSave = computed(() => !busy.value && (dirty.value || !saved.value?.id) && (!named.value || !!name.value.trim()))
 const appliesOnSave = computed(() => !named.value || (libraryMode.value && !!assigned.value && selectedServer.value === assigned.value))
-const assignedName = computed(() => serverTemplates.value.find(item => item.id === assigned.value)?.name || assigned.value)
+
 useDraft(() => !!dirty.value)
 async function canLeave() {
   return !busy.value && (!dirty.value || await ask('Отбросить несохранённые изменения?'))
@@ -257,15 +256,13 @@ picker.onChange(async files => {
         <h2>Конфиги узла</h2>
         <Select :filter="serverTemplates.length > 8" filter-placeholder="Поиск конфига" :model-value="selectedServer" :options="serverTemplates" option-label="name" option-value="id"
           :disabled="busy" aria-label="Конфиг узла" placeholder="Новый конфиг" @update:model-value="selectServer" />
-        <span class="subtle">{{ assigned ? 'Назначен: ' + assignedName : 'Нет назначения' }}</span>
         <div class="editor-actions">
           <Button v-if="node === 'local'" class="icon-button" title="Новый серверный шаблон" aria-label="Новый серверный шаблон" :disabled="busy" @click="newServerTemplate"><Plus :size="16" /></Button>
           <Button v-if="selectedServer && selectedServer !== assigned" class="secondary" :disabled="busy || dirty" @click="assign(selectedServer)">Назначить</Button>
           <Button v-if="assigned" class="secondary" :disabled="busy || dirty" @click="assign('')">Снять назначение</Button>
         </div>
       </section>
-      <ConfigHints :kind="kind" />
-      <XrayStatsHint v-if="!client" :address="address" />
+      <ConfigHints :kind="kind" :address="address" />
     </aside>
   </div>
 </template>
