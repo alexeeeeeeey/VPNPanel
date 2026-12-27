@@ -233,6 +233,8 @@ p {
 .panel-header, .template-toolbar { border-bottom: 1px solid var(--edge); }
 .panel-header, .editor-footer { justify-content: space-between; }
 .editor-footer { border-top: 1px solid var(--edge); }
+.runtime-error { max-height: 8em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.editor-message { padding: 8px 12px; font-size: 13px; overflow-wrap: anywhere; border-bottom: 1px solid var(--edge); }
 .template-toolbar > input { flex: 1 1 164px; }
 .json-editor { min-width: 0; }
 .subtle, .unsaved, .editor-footer, .hint, .card p, .card-note { color: var(--muted); font-size: 13px; }

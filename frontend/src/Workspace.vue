@@ -41,16 +41,22 @@ const now = ref(Date.now())
 const isExpired = (user: User) => user.expires_at > 0 && user.expires_at * 1000 <= now.value
 const route = useRoute()
 const tab = computed(() => route.name as 'overview' | 'logs' | 'configs' | 'clients' | 'users' | 'servers' | 'settings')
-type NodeStatus = { provider_quota?: Quota; xray_state: string; xray_enabled?: boolean; node_id: string; node_name: string; hostname: string; interfaces: { name: string; addresses: string[] }[]; disk_free: number; disk_total: number; sampled_at: number; rx: number | null; tx: number | null; cores: number; version: string; uptime: number; cpu: number | null; memory: number | null; memory_total: number }
+type NodeStatus = { provider_quota?: Quota; xray_state: string; xray_error?: string; xray_enabled?: boolean; node_id: string; node_name: string; hostname: string; interfaces: { name: string; addresses: string[] }[]; disk_free: number; disk_total: number; sampled_at: number; rx: number | null; tx: number | null; cores: number; version: string; uptime: number; cpu: number | null; memory: number | null; memory_total: number }
 const node = computed(() => nodeStates.value[selectedNode.value]?.status)
 const editor = ref<InstanceType<typeof ConfigEditor>>()
 const loaded = ref(false)
 const stateError = ref('')
 const needsState = computed(() => ['users', 'clients', 'overview'].includes(tab.value))
-const runtimeError = ref('')
+const removed = computed(() => !!role.value && !nodes.value.includes(selectedNode.value))
+function checkSelection() {
+  if (!removed.value) return
+  if (tab.value === 'configs' && (editor.value?.dirty || editor.value?.busy)) return
+  setSelectedNode('local')
+}
+watch(() => editor.value?.dirty || editor.value?.busy, checkSelection)
 useDraftGuard()
 watch(tab, () => {
-  runtimeError.value = ''
+  checkSelection()
   if (needsState.value && !readOnly.value && !busy.value) void run(refresh)
 })
 function nodeLabel(id: string) {
@@ -155,6 +161,11 @@ async function pollStatus() {
       const before = nodeStates.value[id]?.status?.provider_quota
       const enabled = nodeStates.value[id]?.status?.xray_enabled
       const { history, ...status } = await api<NodeStatus & { history: MetricSample[] }>('/status', 'GET', undefined, id)
+      if (id === selectedNode.value && status.xray_error === undefined && (tab.value === 'configs' || tab.value === 'overview')) {
+        // Older nodes only include startup errors in the runtime response.
+        const runtime = await api<{ error?: string }>('/runtime', 'GET', undefined, id).catch(() => undefined)
+        status.xray_error = runtime?.error
+      }
       const current = nodeStates.value[id]?.status?.provider_quota
       if (current && current !== before) status.provider_quota = current
       const currentEnabled = nodeStates.value[id]?.status?.xray_enabled
@@ -183,11 +194,6 @@ async function pollStatus() {
     try {
       await refreshInventory()
       if (!busy.value && !readOnly.value && needsState.value) await refresh()
-      if (tab.value === 'configs') {
-        const target = selectedNode.value
-        const runtime = await api<{error?:string}>('/runtime','GET',undefined,target)
-        if (target === selectedNode.value) runtimeError.value = runtime.error || ''
-      }
     } catch { /* Keep the last received state while the panel is unreachable. */ }
   }
   if (!disposed) metricsTimer = setTimeout(pollStatus, 4000)
@@ -229,12 +235,15 @@ async function refresh() {
     if (request === generation && selectedNode.value === id) configUsers.value = remote.users
   }
 }
-async function selectNode(id: string, force = false) {
-  if (busy.value || (!force && id === selectedNode.value) || await editor.value?.canLeave() === false) return
+function setSelectedNode(id: string) {
   selectedNode.value = id
   localStorage.setItem('vpnpanel.node', id)
   configUsers.value = []
-  runtimeError.value = ''
+}
+async function selectNode(id: string, force = false) {
+  if (busy.value || (!force && id === selectedNode.value) || await editor.value?.canLeave() === false) return
+  if (!nodes.value.includes(id)) return
+  setSelectedNode(id)
   if (needsState.value && !readOnly.value && role.value) await run(refresh)
 }
 async function refreshInventory() {
@@ -242,11 +251,11 @@ async function refreshInventory() {
   try {
     const inventory = await api<{ role: string; leader_public: string; connection: string; nodes: string[]; items: typeof inventoryItems.value; self: typeof selfNode.value; error: string }>('/nodes')
     if (request !== inventoryGeneration || disposed) return
-    if (!role.value && !inventory.nodes.includes(selectedNode.value)) selectedNode.value = 'local'
     role.value = inventory.role
     leaderPublic.value = inventory.leader_public
     connection.value = inventory.connection
     nodes.value = inventory.nodes
+    checkSelection()
     inventoryItems.value = inventory.items ?? []
     selfNode.value = inventory.self
     inventoryError.value = inventory.error
@@ -254,10 +263,6 @@ async function refreshInventory() {
     if (request !== inventoryGeneration || disposed) return
     inventoryError.value = 'Не удалось загрузить список серверов'
   }
-}
-async function inventoryChanged() {
-  await refreshInventory()
-  if (!nodes.value.includes(selectedNode.value)) await selectNode('local')
 }
 onMounted(async () => {
   await refreshInventory()
@@ -325,8 +330,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
         <p v-else-if="!loaded && needsState && tab !== 'overview'" role="status">Загрузка…</p>
         <Notice v-if="!stateError" :text="error" error /><Notice :text="notice" />
         <NodeLogs v-if="tab === 'logs'" :key="selectedNode" :node="selectedNode" />
-        <Settings v-if="tab === 'settings'" :role="role" :leader-public="leaderPublic" :connection="connection" :self="selfNode" :refresh="inventoryChanged" />
-        <Servers v-if="tab === 'servers'" :role="role" :servers="inventoryItems" :states="nodeStates" @changed="inventoryChanged" />
+        <Settings v-if="tab === 'settings'" :role="role" :leader-public="leaderPublic" :connection="connection" :self="selfNode" :refresh="refreshInventory" />
+        <Servers v-if="tab === 'servers'" :role="role" :servers="inventoryItems" :states="nodeStates" @changed="refreshInventory" />
         <template v-if="tab === 'overview'">
           <p v-if="updates[selectedNode]?.error" class="failed update-error" role="alert">{{ updates[selectedNode].error }}</p>
           <section class="panel card node-summary">
@@ -350,6 +355,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
               <div><dt>Логические ЦП</dt><dd>{{ node?.cores ?? '-' }}</dd></div>
               <div><dt>Активные пользователи</dt><dd>{{ online && loaded ? activeUsers.length + ' / ' + configUsers.length : '-' }}</dd></div>
             </dl>
+            <p v-if="online && node?.xray_error" class="failed runtime-error" role="alert">{{ node.xray_error }}</p>
             <dl v-if="node?.interfaces?.length" class="interface-list" aria-label="IP-адреса интерфейсов">
               <div v-for="iface in node.interfaces" :key="iface.name">
                 <dt>{{ iface.name }}</dt>
@@ -366,7 +372,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(metricsTimer) })
           ref="editor" :key="tab === 'clients' ? 'clients' : 'xray-' + selectedNode"
           :client="tab === 'clients'" :node="tab === 'clients' ? 'local' : selectedNode"
           :templates="templates" :users="clientUsers" :runtime="node?.xray_state"
-          :runtime-error="tab === 'configs' ? runtimeError : ''" :refresh="() => run(refresh)" />
+          :removed="tab === 'configs' && removed" :managed="node?.provider_quota?.managed"
+          :runtime-error="tab === 'configs' && online ? node?.xray_error : ''" :refresh="() => run(refresh)" />
         <UserList v-if="tab === 'users' && loaded" :users="users" :now="now" :nodes="trafficNodes" :refresh="refresh" />
       </div>
 </template>
