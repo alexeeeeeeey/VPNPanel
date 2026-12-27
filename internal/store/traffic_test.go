@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -66,4 +67,25 @@ func openReplica(t *testing.T, path string) *Store {
 	}
 	t.Cleanup(func() { s.DB.Close() })
 	return s
+}
+
+func TestTrafficSourcesWithoutRegistry(t *testing.T) {
+	s := openReplica(t, filepath.Join(t.TempDir(), "history.db"))
+	now := time.Now().Truncate(time.Hour)
+	ctx := t.Context()
+	if _, err := s.DB.Exec("INSERT INTO traffic_history VALUES('remote',1,3600,?,'one',5,0,0,0)", now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	series, err := s.Traffic(ctx, now, "24h", "remote", "")
+	if err != nil || len(series.Nodes) != 2 || !slices.Contains(series.Nodes, "remote") || series.Points[23][0] != 5 {
+		t.Fatal(series, err)
+	}
+	later := now.AddDate(0, 0, 32)
+	if err = s.PublishTraffic(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	series, err = s.Traffic(ctx, later, "24h", "", "")
+	if err != nil || len(series.Nodes) != 1 || series.Nodes[0] == "remote" {
+		t.Fatal(series.Nodes, err)
+	}
 }

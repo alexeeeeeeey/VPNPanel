@@ -109,7 +109,7 @@ func (s *Store) Traffic(ctx context.Context, now time.Time, period, node, user s
 		return TrafficSeries{}, fmt.Errorf("unknown traffic period %q", period)
 	}
 	result := TrafficSeries{Start: start, Step: step, Points: make([][4]int64, count), Nodes: []string{}}
-	rows, err := s.DB.QueryContext(ctx, "SELECT node FROM traffic_progress UNION SELECT uuid FROM node_identity ORDER BY 1")
+	rows, err := s.DB.QueryContext(ctx, "SELECT node FROM traffic_history UNION SELECT uuid FROM node_identity ORDER BY 1")
 	if err != nil {
 		return result, err
 	}
