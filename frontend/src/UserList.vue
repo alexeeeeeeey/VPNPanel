@@ -12,7 +12,7 @@ import { useConfirmation } from './confirm'
 import { useDraft } from './drafts'
 import { useNotify } from './notices'
 import { formatBytes } from './traffic'
-import { subscriptionBase, type SubscriptionState } from './subscription'
+import { isLocalSubscription, subscriptionBase, type SubscriptionState } from './subscription'
 import FormDialog from './FormDialog.vue'
 import SearchField from './SearchField.vue'
 import SubIdField from './SubIdField.vue'
@@ -70,6 +70,7 @@ const active = (u: User) => u.enabled && !expired(u)
 const exhausted = (u: User) => u.limited_bytes > 0 && (u.limited_used_bytes ?? 0) >= u.limited_bytes
 
 const linkBase = ref('')
+const localLink = computed(() => isLocalSubscription(linkBase.value))
 const linkError = ref(false)
 const loadingLink = ref(false)
 const manualLink = ref('')
@@ -92,11 +93,12 @@ function linkLabel(user: User) {
   if (expired(user)) return 'Срок доступа истёк'
   if (loadingLink.value) return 'Проверка выдачи подписок'
   if (!linkBase.value) return linkError.value ? 'Настройки подписок недоступны' : 'Выдача подписок выключена'
-  return 'Копировать ссылку подписки'
+  return localLink.value ? 'Копировать локальную ссылку подписки' : 'Копировать ссылку подписки'
 }
 async function copySubscription(user: User) {
   if (!active(user) || !linkBase.value || loadingLink.value) return
   const link = linkBase.value + '/' + user.sub_id
+  if (localLink.value && !await ask('Эта ссылка работает только на сервере подписок. Скопировать локальную ссылку?', 'Скопировать')) return
   try {
     await navigator.clipboard.writeText(link)
     notify('Ссылка подписки скопирована')
@@ -225,7 +227,10 @@ async function deleteUser(u: User) {
     </button>
   </div>
   <section class="panel users-panel" aria-label="Список пользователей" :aria-busy="busy">
-    <div v-if="users.length && !linkBase && (!loadingLink || linkError)" class="link-status subtle" role="status">
+    <div v-if="users.length && localLink" class="link-status subtle" role="status">
+      Ссылки работают только на сервере подписок. Укажите публичный URL в <RouterLink class="text-link" to="/settings">настройках</RouterLink>.
+    </div>
+    <div v-else-if="users.length && !linkBase && (!loadingLink || linkError)" class="link-status subtle" role="status">
       <template v-if="linkError">
         Не удалось загрузить настройки подписок.
         <button class="text-link" type="button" :disabled="loadingLink" @click="loadSubscription">Повторить</button>
