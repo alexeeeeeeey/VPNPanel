@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"vpnpanel/internal/httpx"
 )
 
 func request(args []string) (method, path string, payload []byte, err error) {
@@ -60,6 +62,9 @@ func request(args []string) (method, path string, payload []byte, err error) {
 		return "", "", nil, errors.New(Usage)
 	}
 	payload, err = json.Marshal(data)
+	if len(payload) > httpx.MaxRequestBytes {
+		return "", "", nil, errors.New("encoded JSON request exceeds 2 MiB")
+	}
 	return
 }
 
@@ -73,7 +78,7 @@ func readTemplate(path string) (string, error) {
 		defer file.Close()
 		input = file
 	}
-	const limit = 2 << 20
+	const limit = httpx.MaxRequestBytes
 	body, err := io.ReadAll(io.LimitReader(input, limit+1))
 	if err == nil && len(body) > limit {
 		err = errors.New("template exceeds 2 MiB")

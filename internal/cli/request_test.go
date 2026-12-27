@@ -2,7 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"vpnpanel/internal/httpx"
 )
 
 func TestUserCommands(t *testing.T) {
@@ -59,6 +64,31 @@ func TestEndpoint(t *testing.T) {
 		got, err := endpoint(tc.addr, tc.port, tc.prefix)
 		if got != tc.want || (err != nil) != (tc.want == "") {
 			t.Errorf("%+v: got %q, %v", tc, got, err)
+		}
+	}
+}
+
+func TestEncodedTemplateSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file.json")
+	args := []string{"render", "server", path}
+	render := func(body string) ([]byte, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, payload, err := request(args)
+		return payload, err
+	}
+	empty, err := render("{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := render("{}" + strings.Repeat(" ", httpx.MaxRequestBytes-len(empty))); err != nil || len(data) != httpx.MaxRequestBytes {
+		t.Fatal(len(data), err)
+	}
+	for _, body := range []string{strings.Repeat(" ", httpx.MaxRequestBytes), strings.Repeat("\n", httpx.MaxRequestBytes/2)} {
+		if _, err := render(body); err == nil {
+			t.Fatal("escaped request exceeded API limit")
 		}
 	}
 }
