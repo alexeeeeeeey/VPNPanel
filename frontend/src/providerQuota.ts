@@ -17,6 +17,7 @@ export type ProviderQuota = QuotaSettings & {
 
 export const xrayStates: Record<string, string> = {
   disabled: 'Выключен',
+  starting: 'Запускается',
   running: 'Работает',
   waiting: 'Ожидает конфигурацию',
   unassigned: 'Нет конфига',

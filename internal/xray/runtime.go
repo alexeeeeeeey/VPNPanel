@@ -74,7 +74,7 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 			collector.beforeStop(s)
 			_ = process.Process.Kill()
 			<-exited
-			process = nil
+			process, exited = nil, nil
 		}
 	}
 	defer func() {
@@ -83,19 +83,11 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 			_ = os.Remove(activePath)
 		}
 	}()
-	ticker := time.NewTicker(4 * time.Second)
-	defer ticker.Stop()
+	const interval = 4 * time.Second
+	var readyAt time.Time
 	for {
 		state, body := assignment.ActiveConfig(ctx, s)
 		status := Status{State: "unassigned", TemplateID: state.TemplateID, Error: state.Error}
-		if process != nil {
-			select {
-			case err := <-exited:
-				process = nil
-				status.Error = fmt.Sprintf("Xray завершился: %v", err)
-			default:
-			}
-		}
 		switch {
 		case !runtime.Status().Enabled:
 			stop()
@@ -149,6 +141,7 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 						_ = os.Remove(path)
 					} else {
 						process = command
+						readyAt = time.Now().Add(time.Second)
 						exited = make(chan error, 1)
 						done := exited
 						go func() { done <- command.Wait() }()
@@ -161,21 +154,45 @@ func (runtime *Runtime) Run(ctx context.Context, s *store.Store, binary, dir str
 				}
 			}
 		}
-		runtime.mu.Lock()
-		status.Enabled = runtime.status.Enabled
-		if runtime.status.State != status.State || runtime.status.Error != status.Error {
-			runtime.Logs.Add("Xray", status.State+" "+status.Error)
+		delay := interval
+		if remaining := time.Until(readyAt); status.State == "running" && remaining > 0 {
+			status.State = "starting"
+			status.Error = runtime.Status().Error
+			delay = remaining
 		}
-		runtime.status = status
-		runtime.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return
-		case <-runtime.changed:
-		case <-meter.Changed():
-		case <-ticker.C:
+		runtime.publish(status)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-runtime.changed:
+			case <-meter.Changed():
+			case <-time.After(delay):
+			case err := <-exited:
+				process, exited = nil, nil
+				status.State = "error"
+				status.Error = "Xray неожиданно завершился"
+				if err != nil {
+					status.Error += ": " + err.Error()
+				}
+				runtime.publish(status)
+				// Start a full retry interval from the exit, even during startup.
+				delay = interval
+				continue
+			}
+			break
 		}
 	}
+}
+
+func (runtime *Runtime) publish(status Status) {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	status.Enabled = runtime.status.Enabled
+	if runtime.status.State != status.State || runtime.status.Error != status.Error {
+		runtime.Logs.Add("Xray", status.State+" "+status.Error)
+	}
+	runtime.status = status
 }
 
 func validateXray(ctx context.Context, binary, dir string, body []byte) (string, error) {

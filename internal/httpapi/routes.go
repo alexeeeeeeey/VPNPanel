@@ -46,7 +46,7 @@ func New(deps Dependencies) *chi.Mux {
 	})
 	r.Route("/api", func(r chi.Router) {
 		r.Use(controlAccess(s))
-		mountNodes(r, s.DB)
+		mountNodes(r, s.DB, deps.BasePath)
 		r.Get("/settings", func(w http.ResponseWriter, req *http.Request) {
 			httpx.Write(w, 200, map[string]string{
 				"listen": deps.Listen, "base_path": deps.BasePath, "xray_api": deps.Collector.Address(),
@@ -60,6 +60,7 @@ func New(deps Dependencies) *chi.Mux {
 			status["provider_quota"] = deps.Provider.Status()
 			runtime := deps.Runtime.Status()
 			status["xray_state"] = runtime.State
+			status["xray_error"] = runtime.Error
 			status["xray_enabled"] = runtime.Enabled
 			httpx.Write(w, 200, status)
 		})
