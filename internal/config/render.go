@@ -95,16 +95,76 @@ func decodeValue(d *json.Decoder) (any, error) {
 	}
 }
 
+// ValidateTemplate checks source values only on save. Preview and existing
+// assignments can still render the original document.
+func ValidateTemplate(raw, kind string) error {
+	root, err := Decode(raw)
+	if err != nil {
+		return err
+	}
+	var fields map[string]string
+	var markers map[string]any
+	switch kind {
+	case "server":
+		fields = map[string]string{
+			"listen": "INBOUND_IP", "sendThrough": "OUTBOUND_IP",
+			"serverNames": "SNI_DOMAIN", "privateKey": "PRIVATE_KEY", "shortIds": "SHORT_ID",
+		}
+		markers = serverMarkers(nil)
+	case "client":
+		fields = map[string]string{
+			"remarks": "PROFILE_NAME", "address": "SERVER_ADDRESS",
+			"serverName": "SNI_DOMAIN", "publicKey": "PUBLIC_KEY", "shortId": "SHORT_ID",
+		}
+		markers = clientMarkers(User{})
+	default:
+		return fmt.Errorf("неизвестный тип шаблона")
+	}
+	if missing := unfilled(root, "", fields); missing != "" {
+		return fmt.Errorf("заполните поле шаблона %s", missing)
+	}
+	_, err = replace(root, markers)
+	return err
+}
+
+func unfilled(value any, key string, fields map[string]string) string {
+	switch v := value.(type) {
+	case string:
+		if v != "" && v == fields[key] {
+			return v
+		}
+	case []any:
+		for _, item := range v {
+			if found := unfilled(item, key, fields); found != "" {
+				return found
+			}
+		}
+	case map[string]any:
+		for name, item := range v {
+			if found := unfilled(item, name, fields); found != "" {
+				return found
+			}
+		}
+	}
+	return ""
+}
+
 func RenderClient(raw string, user User) ([]byte, error) {
 	if !user.Active(time.Now()) {
 		return nil, fmt.Errorf("выберите активного пользователя")
 	}
-	return substituteMarkers(raw, map[string]any{
-		"&UUID": user.UUID, "&UUID_LIMITED": user.LimitedUUID,
-	})
+	return substituteMarkers(raw, clientMarkers(user))
+}
+
+func clientMarkers(user User) map[string]any {
+	return map[string]any{"&UUID": user.UUID, "&UUID_LIMITED": user.LimitedUUID}
 }
 
 func Render(raw string, users []User) ([]byte, error) {
+	return substituteMarkers(raw, serverMarkers(users))
+}
+
+func serverMarkers(users []User) map[string]any {
 	now := time.Now()
 	main, limited := []any{}, []any{}
 	for _, u := range users {
@@ -116,7 +176,7 @@ func Render(raw string, users []User) ([]byte, error) {
 			limited = append(limited, map[string]any{"id": u.LimitedUUID, "email": u.ID + ".limited"})
 		}
 	}
-	return substituteMarkers(raw, map[string]any{"&CLIENTS_MAIN": main, "&CLIENTS_LIMITED": limited})
+	return map[string]any{"&CLIENTS_MAIN": main, "&CLIENTS_LIMITED": limited}
 }
 
 func substituteMarkers(raw string, vars map[string]any) ([]byte, error) {

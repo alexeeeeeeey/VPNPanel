@@ -61,3 +61,14 @@ func TestRejectInvalidTemplates(t *testing.T) {
 		t.Fatalf("empty clients must be an array: %s, %v", out, err)
 	}
 }
+
+func TestValidateTemplatePlaceholders(t *testing.T) {
+	for _, src := range []string{`{"remarks":"PROFILE_NAME"}`, `{"outbounds":[{"address":"SERVER_ADDRESS"}]}`, `{"publicKey":"PUBLIC_KEY"}`, `{"id":"&CLIENTS_MAIN"}`} {
+		if err := ValidateTemplate(src, "client"); err == nil {
+			t.Errorf("accepted %s", src)
+		}
+	}
+	if err := ValidateTemplate(`{"tag":"PUBLIC_KEY","remarks":"My PROFILE_NAME","id":"&UUID_LIMITED"}`, "client"); err != nil {
+		t.Fatal(err)
+	}
+}

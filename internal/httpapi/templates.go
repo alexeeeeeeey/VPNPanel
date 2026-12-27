@@ -40,14 +40,8 @@ func mountTemplates(r chi.Router, s *store.Store) {
 			httpx.Fail(w, 400, "Укажите имя и тип шаблона")
 			return
 		}
-		var validationErr error
-		if t.Kind == "client" {
-			_, validationErr = config.RenderClient(t.Body, config.User{Enabled: true, UUID: "validation", LimitedUUID: "validation-limited"})
-		} else {
-			_, validationErr = config.Render(t.Body, nil)
-		}
-		if validationErr != nil {
-			httpx.Fail(w, 400, validationErr.Error())
+		if err := config.ValidateTemplate(t.Body, t.Kind); err != nil {
+			httpx.Fail(w, 400, err.Error())
 			return
 		}
 		var result sql.Result

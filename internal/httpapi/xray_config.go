@@ -30,12 +30,7 @@ func mountXrayConfig(r chi.Router, s *store.Store, apiAddress string) {
 			return
 		}
 		ctx := req.Context()
-		users, err := s.Users(ctx)
-		if err != nil {
-			httpx.Fail(w, 500, "Не удалось прочитать пользователей")
-			return
-		}
-		if _, err = config.Render(input.Body, users); err != nil {
+		if err := config.ValidateTemplate(input.Body, "server"); err != nil {
 			httpx.Fail(w, 400, err.Error())
 			return
 		}

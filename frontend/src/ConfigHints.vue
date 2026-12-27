@@ -2,27 +2,10 @@
 import { computed } from 'vue'
 import Button from 'primevue/button'
 import { ChevronRight, Copy } from 'lucide-vue-next'
-import { builtinHints, geoBase, statsConfig } from './configDefaults'
+import { builtinHints, geoBase, placeholders, statsConfig } from './configDefaults'
 import { useNotify } from './notices'
 
 const props = defineProps<{ kind: 'server' | 'client'; address: string }>()
-const placeholders = {
-  server: {
-    INBOUND_IP: 'Адрес сервера для входящих подключений на порту 443.',
-    OUTBOUND_IP: 'Адрес сервера для выхода в интернет.',
-    SNI_DOMAIN: 'Домен для SelfSNI на 127.0.0.1:9443.',
-    PRIVATE_KEY: 'Закрытый ключ REALITY.',
-    SHORT_ID: 'Короткий идентификатор REALITY.',
-  },
-  client: {
-    PROFILE_NAME: 'Название профиля в приложении.',
-    SERVER_ADDRESS: 'Входной IP или домен сервера.',
-    SNI_DOMAIN: 'Домен SNI из конфига сервера.',
-    PUBLIC_KEY: 'Публичный ключ REALITY сервера.',
-    SHORT_ID: 'Один из коротких идентификаторов сервера.',
-  },
-}
-
 const stats = computed(() => JSON.stringify(statsConfig(props.address), null, 2))
 const notify = useNotify()
 async function copyStats() {

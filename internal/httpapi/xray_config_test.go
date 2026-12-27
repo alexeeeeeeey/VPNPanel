@@ -60,6 +60,8 @@ func TestXrayConfigReplacesOnlyThisNodesConfig(t *testing.T) {
 	request("PUT", latest, 200)
 	request("PUT", `{"port":"&MISSING"}`, 400)
 	request("PUT", `{"broken":`, 400)
+	request("PUT", `{"inbounds":[{"listen":"INBOUND_IP"}]}`, 400)
+	request("PUT", `{"realitySettings":{"shortIds":["SHORT_ID"]}}`, 400)
 	state, _ := assignment.ActiveConfig(t.Context(), s)
 	if !state.Ready || state.TemplateID != first.TemplateID || request("GET", "", 200) != latest {
 		t.Fatal("failed save changed the active source")

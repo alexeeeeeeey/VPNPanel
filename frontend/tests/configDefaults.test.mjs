@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultConfig } from '../src/configDefaults.ts'
+import { defaultConfig, missingFields, placeholders } from '../src/configDefaults.ts'
 
 test('SelfSNI defaults pair the public VLESS endpoint and keep the API on the selected address', () => {
   const server = JSON.parse(defaultConfig('server', '127.0.0.1:23456'))
@@ -76,4 +76,16 @@ test('StatsService uses api.listen without a separate inbound or routing rule', 
     assert.ok(server.inbounds.every(item => item.protocol === 'vless'))
     assert.ok(server.routing.rules.every(rule => rule.outboundTag !== server.api.tag))
   }
+})
+
+test('manual fields are required only in their intended positions', () => {
+  for (const kind of ['server', 'client']) {
+    const body = defaultConfig(kind, '')
+    const fields = Object.keys(placeholders[kind])
+    assert.deepEqual(missingFields(kind, body).sort(), fields.sort())
+    const filled = fields.reduce((text, key) => text.replaceAll(key, 'value'), body)
+    assert.deepEqual(missingFields(kind, filled), [])
+  }
+  assert.deepEqual(missingFields('server', '{"tag":"PRIVATE_KEY","listen":"INBOUND_IP.test"}'), [])
+  assert.deepEqual(missingFields('client', '{"publicKey":"PUBLIC_\\u004bEY"}'), ['PUBLIC_KEY'])
 })
