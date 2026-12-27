@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import NameInput from './NameInput.vue'
+import { nameTooLong } from './validation'
 import { useConfirmation } from './confirm'
+import { mergeDraft } from './mergeDraft'
 import { useDraft } from './drafts'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
@@ -27,14 +30,24 @@ const manual = ref(false)
 const adding = ref(false)
 const busy = ref(false)
 const query = ref('')
-const drafts = reactive<Record<string, { name: string; url: string; code: string }>>({})
+type ConnectionFields = Pick<Server, 'name' | 'url'>
+type Draft = ConnectionFields & { code: string; conflicts: Set<keyof ConnectionFields> }
+const drafts = reactive<Record<string, Draft>>({})
 watch(() => props.servers, (servers, previous) => {
-  for (const server of servers) {
-    if (previous.find(item => item.id === server.id)?.url !== server.url || previous.find(item => item.id === server.id)?.name !== server.name) {
-      delete drafts[server.id]
-    }
+  for (const { id, name, url } of servers) {
+    const value = drafts[id]
+    if (!value) continue
+    const old = previous.find(item => item.id === id)
+    if (old) mergeDraft<ConnectionFields>(value, old, { name, url }, value.conflicts)
+  }
+  for (const id of Object.keys(drafts)) {
+    if (!servers.some(item => item.id === id)) delete drafts[id]
   }
 })
+function conflict(server: Server) {
+  const value = draft(server)
+  return [...value.conflicts].some(key => value[key] !== server[key])
+}
 const search = computed(() => query.value.trim().toLowerCase())
 function matches(server: Server) {
   return (server.name + ' ' + server.url).toLowerCase().includes(search.value)
@@ -42,7 +55,7 @@ function matches(server: Server) {
 const visible = computed(() => props.servers.filter(matches))
 function discard(server: Server) { delete drafts[server.id] }
 function draft(server: Server) {
-  return drafts[server.id] ??= { name: server.name, url: server.url, code: '' }
+  return drafts[server.id] ??= { name: server.name, url: server.url, code: '', conflicts: new Set<keyof ConnectionFields>() }
 }
 function dirty(server: Server) {
   const value = draft(server)
@@ -79,8 +92,7 @@ async function submit(method: 'POST' | 'PUT' | 'DELETE', target: string, data?: 
       query.value = ''
       notify('Сервер добавлен')
     } else if (method === 'PUT') {
-      const value = drafts[target]
-      if (value) { value.code = '' }
+      delete drafts[target]
       notify('Изменения сохранены')
     } else {
       delete drafts[target]
@@ -94,7 +106,10 @@ async function submit(method: 'POST' | 'PUT' | 'DELETE', target: string, data?: 
   }
 }
 async function saveConnection(server?: Server) {
-  const values = server ? { ...draft(server) } : { name: name.value, url: url.value, id: uuid.value, code: manual.value ? '' : code.value }
+  if (server && conflict(server) && !await ask('Перезаписать изменения на сервере своими правками?', 'Перезаписать')) return
+  const source = server ? draft(server) : { name: name.value, url: url.value, code: manual.value ? '' : code.value }
+  const values = { name: source.name, url: source.url, code: source.code, id: server ? undefined : uuid.value }
+  if (!values.code && nameTooLong(values.name)) return
   if (values.code) {
     let address: string
     try {
@@ -105,7 +120,8 @@ async function saveConnection(server?: Server) {
       notify('Некорректная строка подключения', true)
       return
     }
-    if (!await ask('Проверьте адрес узла. Отправлять данные кластера на ' + address + '?')) return
+    const warning = server ? 'Имя и адрес будут взяты из строки подключения. ' : ''
+    if (!await ask(warning + 'Отправлять данные кластера на ' + address + '?')) return
   }
   void submit(server ? 'PUT' : 'POST', server?.id ?? '', values)
 }
@@ -128,14 +144,14 @@ async function remove(server: Server) {
   <FormDialog v-if="adding" title="Добавить сервер" :busy="busy" @close="closeAdd">
     <form class="dialog-fields" @submit.prevent="saveConnection()">
       <template v-if="manual">
-        <label>Имя узла<InputText v-model.trim="name" maxlength="120" required :disabled="busy" /></label>
+        <label>Имя узла<NameInput v-model.trim="name" :disabled="busy" /></label>
         <label>URL панели<InputText v-model.trim="url" type="url" required :disabled="busy" placeholder="https://node.example.com/panel" /></label>
         <label>UUID узла<InputText v-model.trim="uuid" required :disabled="busy" /></label>
       </template>
       <label v-else>Строка подключения<InputText v-model.trim="code" autocomplete="off" required :disabled="busy" /></label>
       <div class="dialog-actions">
         <Button class="secondary" type="button" :disabled="busy" @click="manual = !manual">{{ manual ? 'По строке' : 'Вручную' }}</Button>
-        <Button type="submit" class="primary" :disabled="busy"><Plus :size="16" /> Добавить</Button>
+        <Button type="submit" class="primary" :disabled="busy || (manual && nameTooLong(name))"><Plus :size="16" /> Добавить</Button>
       </div>
     </form>
   </FormDialog>
@@ -148,15 +164,16 @@ async function remove(server: Server) {
         <span class="status-pill" :class="{ running: !server.sync_error && states[server.id]?.online, error: server.sync_error }" :title="server.sync_error || (server.checked ? new Date(server.checked * 1000).toLocaleString() : '')">{{ server.sync_error ? 'Ошибка синхронизации' : server.checked && Date.now() / 1000 - server.checked < 45 && states[server.id]?.online ? 'Синхронизирован' : status(server.id) }}</span>
       </summary>
       <form class="card user-fields user-edit" @submit.prevent="saveConnection(server)">
+        <p v-if="conflict(server)" class="full failed" role="alert">Те же поля изменились на сервере. Отмените правки, чтобы загрузить текущие значения.</p>
         <span v-if="server.sync_error" class="full failed">{{ server.sync_error }}</span>
-        <label>Имя узла<InputText v-model.trim="draft(server).name" maxlength="120" required :disabled="busy || !server.managed" /></label>
+        <label>Имя узла<NameInput v-model.trim="draft(server).name" :disabled="busy || !server.managed" /></label>
         <label>URL панели<InputText v-model.trim="draft(server).url" type="url" required :disabled="busy || !server.managed" /></label>
         <label class="full">Новая строка подключения<InputText v-model.trim="draft(server).code" autocomplete="off" :disabled="busy || !server.managed" /></label>
         <div v-if="server.managed" class="uuid-actions">
           <Button class="icon-button" type="button" aria-label="Сделать головным" title="Сделать головным" :disabled="busy || dirty(server)" @click="transfer(server)"><Crown :size="16" /></Button>
           <Button class="secondary user-delete" type="button" :disabled="busy" @click="remove(server)">Удалить</Button>
           <Button v-if="dirty(server)" class="icon-button" type="button" aria-label="Отменить правки" title="Отменить правки" :disabled="busy" @click="discard(server)"><Undo2 :size="16" /></Button>
-          <Button type="submit" v-if="dirty(server)" class="primary" :disabled="busy"><Save :size="16" /> Сохранить</Button>
+          <Button type="submit" v-if="dirty(server)" class="primary" :disabled="busy || nameTooLong(draft(server).name)"><Save :size="16" /> Сохранить</Button>
         </div>
       </form>
     </details>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import NameInput from './NameInput.vue'
+import { nameTooLong } from './validation'
 import { onMounted, ref, watch } from 'vue'
 import { Crown, Save, Undo2 } from 'lucide-vue-next'
 import Button from 'primevue/button'
@@ -71,11 +73,11 @@ async function save(action: 'panel' | 'trust' | 'leader') {
     <section class="panel card">
       <h2>Панель</h2>
       <form class="settings-grid" @submit.prevent="save('panel')">
-        <label>Имя узла<InputText v-model.trim="draft.name" maxlength="120" required :disabled="busy" /></label>
+        <label>Имя узла<NameInput v-model.trim="draft.name" :disabled="busy" /></label>
         <label>Публичный URL панели<InputText v-model.trim="draft.url" type="url" placeholder="https://node.example.com/panel" :disabled="busy" /></label>
         <div v-if="dirty()" class="uuid-actions">
           <Button class="icon-button" type="button" aria-label="Отменить правки" title="Отменить правки" :disabled="busy" @click="discard"><Undo2 :size="16" /></Button>
-          <Button type="submit" class="primary" :disabled="busy || !draft.name"><Save :size="16" />Сохранить</Button>
+          <Button type="submit" class="primary" :disabled="busy || !draft.name || nameTooLong(draft.name)"><Save :size="16" />Сохранить</Button>
         </div>
       </form>
       <dl v-if="service" class="service">
@@ -102,7 +104,7 @@ async function save(action: 'panel' | 'trust' | 'leader') {
           <Button v-if="!leaderPublic && !trusted" type="button" class="secondary" :disabled="busy" @click="save('leader')"><Crown :size="16" />Сделать головной</Button>
           <Button v-else type="submit" class="primary" :disabled="busy || !trusted"><Save :size="16" />Сохранить ключ</Button>
         </div>
-        <p v-if="leaderPublic && !connection" class="full">Сохраните публичный URL панели, чтобы получить строку подключения.</p>
+        <p v-if="leaderPublic && !connection" class="full">Сохраните публичный URL с базовым путём панели{{ service?.base_path ? ' ' + service.base_path : '' }}, чтобы получить строку подключения.</p>
       </form>
     </section>
     <div v-if="error" role="alert" class="failed">{{ error }}</div>

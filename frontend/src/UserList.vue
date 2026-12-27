@@ -4,7 +4,8 @@ import { useEventListener } from '@vueuse/core'
 import { ArrowDown, ArrowUp, ChevronRight, Gauge, Link2, Plus, Trash2, Users } from 'lucide-vue-next'
 import Button from 'primevue/button'
 import UserQuota from './UserQuota.vue'
-import InputText from 'primevue/inputtext'
+import NameInput from './NameInput.vue'
+import { nameTooLong } from './validation'
 import Select from 'primevue/select'
 import ToggleSwitch from 'primevue/toggleswitch'
 import { api } from './api'
@@ -170,6 +171,7 @@ async function change(request: () => Promise<unknown>, message: string, onSaved?
   } finally { busy.value = false }
 }
 function addUser() {
+  if (nameTooLong(userName.value)) return
   const fields = { name: userName.value.trim(), sub_id: newSubID.value, expires_at: newExpiry.value, limited_bytes: newLimit.value }
   return change(() => api('/users', 'POST', fields), 'Пользователь добавлен', () => {
     closeAddUser()
@@ -205,12 +207,12 @@ async function deleteUser(u: User) {
   </FormDialog>
   <FormDialog v-if="addingUser" title="Добавить пользователя" :busy="busy" @close="closeAddUser">
     <form class="dialog-fields" @submit.prevent="addUser">
-      <label>Имя<InputText autofocus v-model="userName" maxlength="120" required :disabled="busy" /></label>
+      <label>Имя<NameInput autofocus v-model="userName" :disabled="busy" /></label>
       <SubIdField v-model="newSubID" :disabled="busy" />
       <UserQuota v-model="newLimit" :disabled="busy" />
       <ExpiryField v-model="newExpiry" :disabled="busy" />
       <span v-if="error" role="alert" class="failed">{{ error }}</span>
-      <div class="dialog-actions"><Button type="submit" class="primary" :disabled="busy || !userName.trim()"><Plus :size="16" />Добавить</Button></div>
+      <div class="dialog-actions"><Button type="submit" class="primary" :disabled="busy || !userName.trim() || nameTooLong(userName)"><Plus :size="16" />Добавить</Button></div>
     </form>
   </FormDialog>
   <div class="user-toolbar">
