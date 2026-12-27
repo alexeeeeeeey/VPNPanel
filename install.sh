@@ -181,7 +181,8 @@ EnvironmentFile=/etc/vpnpanel/panel.env
 ExecStart=/opt/vpnpanel/vpnpanel -listen=${VPNPANEL_LISTEN} -db=${VPNPANEL_DB} -base-path=${VPNPANEL_BASE_PATH} -xray=${VPNPANEL_XRAY} -xray-api=${VPNPANEL_XRAY_API}
 Restart=on-failure
 RestartSec=3
-TimeoutStopSec=30
+KillMode=mixed
+TimeoutStopSec=45
 UMask=0077
 
 [Install]
@@ -231,7 +232,7 @@ wait_ready() {
             [[ $require_running == 0 || $status == *'"xray_state":"running"'* ]] &&
             [[ $status == *'"node_id":'* && ( -z $version || $status == *"\"version\":\"$version\""* ) ]]; then
             if ((!require_running)); then return 0; fi
-            # The supervisor checks for early process exits every four seconds.
+            # Include older supervisors that only poll child exits every four seconds.
             sleep 5
             if runtime=$(panel_get runtime) && [[ $runtime == *'"state":"running"'* && $runtime != *'"error":'* ]]; then
                 return 0
@@ -272,9 +273,12 @@ main() {
     read_settings
     render_unit > "$work/unit"
     chmod 644 "$work/unit"
-    local managed=0 require_running=0 status dropin
+    local managed=0 legacy_unit=0 require_running=0 status dropin
     if cmp -s "$work/unit" "$UNIT"; then
         managed=1
+    elif [[ -f $UNIT ]] && sed -e '/^KillMode=mixed$/d' -e 's/^TimeoutStopSec=45$/TimeoutStopSec=30/' "$work/unit" | cmp -s - "$UNIT"; then
+        managed=1
+        legacy_unit=1
     elif [[ -e $UNIT ]]; then
         fail "Нестандартная служба $UNIT. Проверьте конфигурацию по docs/deployment.md."
     fi
@@ -312,6 +316,11 @@ main() {
     install -d -m 755 "$CONF"
     if systemctl is-active --quiet "$SERVICE"; then was_active=1; fi
     stopping=1
+    # Load the new stop policy before the first shutdown of a legacy service.
+    if ((legacy_unit)); then
+        replace "$work/unit" "$UNIT"
+        systemctl daemon-reload
+    fi
     if [[ -f $UNIT ]]; then systemctl stop "$SERVICE"; fi
     if ((!update_only)); then
         "$work/vpnpanel" -check-install -listen="$listen" -xray-api="$api" -base-path="$prefix" -connection-url="$origin$prefix"
@@ -320,12 +329,12 @@ main() {
         replace "$work/proxy" "$CONF/access/proxy.key"
         replace "$work/headers" "$CONF/access/cli.headers"
         replace "$work/env" "$ENV_FILE"
-        replace "$work/unit" "$UNIT"
         replace "$work/vpnpanel" "$BIN/vpnpanel"
         replace "$work/vpnpanelctl" "$BIN/vpnpanelctl"
         ln -s "$BIN/vpnpanelctl" "$work/cli"
         replace "$work/cli" /usr/local/bin/vpnpanelctl
     fi
+    if ((!update_only && !legacy_unit)); then replace "$work/unit" "$UNIT"; fi
     if [[ -n $xray ]]; then replace "$work/core" "$CORE"; fi
     systemctl daemon-reload
     systemctl start "$SERVICE"
