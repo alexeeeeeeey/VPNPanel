@@ -86,7 +86,7 @@ func mountControl(r chi.Router, d Dependencies) {
 		httpx.Write(w, 200, out)
 	})
 	r.Post("/nodes/{id}/promote", func(w http.ResponseWriter, req *http.Request) {
-		if err := cluster.Transfer(req.Context(), d.Store, chi.URLParam(req, "id")); err != nil {
+		if err := cluster.Transfer(req.Context(), d.Store, chi.URLParam(req, "id"), d.BasePath); err != nil {
 			if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
 				httpx.Fail(w, http.StatusGatewayTimeout, "Истекло время подготовки передачи управления")
 				return

@@ -131,7 +131,7 @@ func main() {
 			return
 		}
 		if st.LeaderPublic() == "" && *saveConnectionURL {
-			fmt.Println("Привязка не настроена. Откройте раздел «Серверы».")
+			fmt.Println("Привязка не настроена. Откройте раздел «Настройки».")
 			return
 		}
 		code, err := st.ConnectionCode(cluster.Peer{ID: identity.ID, Name: identity.Name, URL: address}, prefix)

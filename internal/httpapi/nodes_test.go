@@ -40,7 +40,7 @@ func TestNodeProxyRoutesOnlyPanelOperations(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	router.Route("/api", func(r chi.Router) { mountNodes(r, s.DB) })
+	router.Route("/api", func(r chi.Router) { mountNodes(r, s.DB, "") })
 	for _, check := range []struct {
 		method, endpoint, remoteRoute string
 		status                        int
@@ -204,4 +204,47 @@ func TestOnlyLeaderQueuesExistingNodes(t *testing.T) {
 	exec("UPDATE control SET role='worker'")
 	request("GET", false, 403)
 	request("POST", false, 403)
+}
+
+func TestLocalNodeBasePath(t *testing.T) {
+	for _, base := range []string{"", "/panel", "/root/panel"} {
+		t.Run("path"+base, func(t *testing.T) {
+			s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.DB.Close()
+			if err = cluster.TrustLeader(s.DB, strings.Repeat("A", 43)+"="); err != nil {
+				t.Fatal(err)
+			}
+			r := chi.NewRouter()
+			mountNodes(r, s.DB, base)
+			put := func(url string, want int) {
+				t.Helper()
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest("PUT", "/nodes/local", strings.NewReader(`{"name":"Local","url":"`+url+`"}`)))
+				if w.Code != want {
+					t.Fatalf("PUT %q: %d %s", url, w.Code, w.Body.String())
+				}
+			}
+			checkCode := func(want bool) {
+				t.Helper()
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest("GET", "/nodes", nil))
+				var out struct{ Connection string }
+				if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || (out.Connection != "") != want {
+					t.Fatalf("expected connection code present=%v, got %s", want, w.Body.String())
+				}
+			}
+			put("https://node.example"+base, 200)
+			checkCode(true)
+			put("https://node.example/wrong"+base, 400)
+			if err = s.SetNodeURL(t.Context(), "https://node.example/wrong"); err != nil {
+				t.Fatal(err)
+			}
+			checkCode(false)
+			put("", 200)
+			checkCode(false)
+		})
+	}
 }

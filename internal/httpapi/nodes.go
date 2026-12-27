@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httputil"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +21,7 @@ import (
 	"vpnpanel/internal/validation"
 )
 
-func mountNodes(r chi.Router, db *sql.DB) {
+func mountNodes(r chi.Router, db *sql.DB, basePath string) {
 	r.Get("/nodes", func(w http.ResponseWriter, req *http.Request) {
 		all := map[string]cluster.Peer{}
 		pending := map[string]bool{}
@@ -73,9 +71,7 @@ func mountNodes(r chi.Router, db *sql.DB) {
 		}
 		var code string
 		if st.Role != "leader" && self.URL != "" && st.LeaderPublic() != "" {
-			if u, err := url.Parse(self.URL); err == nil {
-				code, _ = st.ConnectionCode(cluster.Peer{ID: self.ID, Name: self.Name, URL: self.URL}, u.Path)
-			}
+			code, _ = st.ConnectionCode(cluster.Peer{ID: self.ID, Name: self.Name, URL: self.URL}, basePath)
 		}
 		httpx.Write(w, 200, map[string]any{"role": st.Role, "nodes": nodes, "items": items, "self": self, "leader_public": st.LeaderPublic(), "connection": code, "error": ""})
 	})
@@ -116,11 +112,8 @@ func mountNodes(r chi.Router, db *sql.DB) {
 				return
 			}
 			if p.URL != "" {
-				u, err := url.Parse(p.URL)
-				if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" ||
-					(u.Path != "" && !validation.Path.MatchString(u.Path)) ||
-					(u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback())) {
-					httpx.Fail(w, 400, "Некорректный публичный URL")
+				if u, err := cluster.ValidateURL(p.URL); err != nil || u.Path != basePath {
+					httpx.Fail(w, 400, "Укажите публичный URL с базовым путём панели")
 					return
 				}
 			}

@@ -334,6 +334,10 @@ func peers(db *sql.DB) ([]Peer, error) {
 	}
 	return result, rows.Err()
 }
+
+const externalUsage = `SELECT user_id,period,sum(limited_up+limited_down) total,sum(limited_up) upload
+ FROM xray_usage WHERE node_id<>? AND period=? GROUP BY user_id,period`
+
 func snapshot(ctx context.Context, s *store.Store, st State, p Peer, full bool) (packet, error) {
 	in := packet{Chain: st.Chain, Protection: st.Protection}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -355,9 +359,7 @@ func snapshot(ctx context.Context, s *store.Store, st State, p Peer, full bool) 
 	}
 	in.KnownActivity = digest(known)
 	var raw string
-	err = tx.QueryRow(`SELECT json_group_array(json_array(user_id,period,total,upload)) FROM (
- SELECT user_id,period,sum(limited_up+limited_down) total,sum(limited_up) upload
- FROM xray_usage WHERE node_id<>? AND period=? GROUP BY user_id,period)`, p.ID, store.BillingPeriod(time.Now())).Scan(&raw)
+	err = tx.QueryRow(`SELECT json_group_array(json_array(user_id,period,total,upload)) FROM (`+externalUsage+`)`, p.ID, store.BillingPeriod(time.Now())).Scan(&raw)
 	if err != nil {
 		return in, err
 	}
@@ -453,7 +455,7 @@ func syncPeer(ctx context.Context, s *store.Store, st State, p Peer, prepare boo
 
 // Transfer runs under the exclusive control lock. Persist the decision before
 // contacting the successor so a restart can never restore two writable panels.
-func Transfer(ctx context.Context, s *store.Store, id string) error {
+func Transfer(ctx context.Context, s *store.Store, id, basePath string) error {
 	st, err := Load(s.DB)
 	if err != nil {
 		return err
@@ -466,8 +468,8 @@ func Transfer(ctx context.Context, s *store.Store, id string) error {
 		return err
 	}
 	old := Peer{self.ID, self.Name, self.URL}
-	if _, err = old.Validate(); err != nil {
-		return errors.New("укажите URL текущего узла")
+	if u, err := old.Validate(); err != nil || u.Path != basePath {
+		return errors.New("укажите URL текущего узла с его базовым путём")
 	}
 	nodes, err := peers(s.DB)
 	if err != nil {
@@ -566,8 +568,19 @@ func complete(ctx context.Context, s *store.Store, st State) error {
 	if _, err = tx.Exec("DELETE FROM archive_source; DELETE FROM handoff; DELETE FROM panel_nodes; DELETE FROM templates WHERE kind='server' AND id NOT IN (SELECT template_id FROM node_config)"); err != nil {
 		return err
 	}
+	// Preserve the last known quota until the new leader can reach us.
+	if _, err = tx.Exec("DELETE FROM external_usage"); err != nil {
+		return err
+	}
+	var self string
+	if err = tx.QueryRow("SELECT uuid FROM node_identity").Scan(&self); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO external_usage(user_id,period,total,upload) "+externalUsage, self, store.BillingPeriod(time.Now())); err != nil {
+		return err
+	}
 	for _, t := range store.Activity {
-		if _, err = tx.Exec("DELETE FROM " + t.Name + " WHERE " + t.Owner + "<>(SELECT uuid FROM node_identity)"); err != nil {
+		if _, err = tx.Exec("DELETE FROM "+t.Name+" WHERE "+t.Owner+"<>?", self); err != nil {
 			return err
 		}
 	}

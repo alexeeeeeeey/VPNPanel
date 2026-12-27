@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"vpnpanel/internal/buildinfo"
+	"vpnpanel/internal/config"
 	"vpnpanel/internal/store"
 	"vpnpanel/internal/subscription"
 )
@@ -95,7 +96,10 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 	if err = target.AddTraffic(ctx, time.Now(), []store.TrafficDelta{{UserID: "u", LimitedUp: 15}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err = Transfer(ctx, leader, p.ID); err != nil {
+	if err = Transfer(ctx, leader, p.ID, "/wrong"); err == nil {
+		t.Fatal("transfer accepted an unreachable base path")
+	}
+	if err = Transfer(ctx, leader, p.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	pending := state(t, leader)
@@ -117,6 +121,20 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 	}
 	if state(t, leader).Role != "worker" || state(t, target).Role != "leader" {
 		t.Fatal("wrong roles")
+	}
+	former, err := leader.Users(ctx)
+	if err != nil || len(former) != 1 || former[0].QuotaLimited != 15 {
+		t.Fatalf("usage lost before first reverse sync: %v %v", former, err)
+	}
+	former[0].LimitedBytes = 15
+	body, err := config.Render(`{"clients":"&CLIENTS_LIMITED"}`, former)
+	if err != nil || !bytes.Contains(body, []byte("[]")) {
+		t.Fatalf("exhausted client re-enabled: %s %v", body, err)
+	}
+	head := httptest.NewRecorder()
+	subscription.New(leader, subscription.Settings{Enabled: true, Path: "/sub"}).ServeHTTP(head, httptest.NewRequest("HEAD", "/sub/sub", nil))
+	if got := head.Header().Get("Subscription-Userinfo"); got != "upload=15; download=0; total=0; expire=0" {
+		t.Fatalf("usage lost in subscription: %s", got)
 	}
 	var n int
 	if err = leader.DB.QueryRow("SELECT count(*) FROM panel_nodes").Scan(&n); err != nil || n != 0 {
@@ -147,6 +165,13 @@ func TestTransferLostReplyAndOfflineWorker(t *testing.T) {
 	}
 	if _, err = syncPeer(ctx, target, state(t, target), q, false); err != nil {
 		t.Fatal(err)
+	}
+	if _, err = syncPeer(ctx, target, state(t, target), Peer{self.ID, "old", serve(leader)}, false); err != nil {
+		t.Fatal(err)
+	}
+	former, err = leader.Users(ctx)
+	if err != nil || len(former) != 1 || former[0].QuotaLimited != 7 {
+		t.Fatalf("wrong usage after reverse sync: %v %v", former, err)
 	}
 	for _, panel := range []*store.Store{target, offline} {
 		users, err := panel.Users(ctx)

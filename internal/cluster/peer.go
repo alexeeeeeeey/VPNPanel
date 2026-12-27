@@ -26,8 +26,15 @@ type Peer struct {
 }
 
 func (p Peer) Validate() (*url.URL, error) {
-	u, err := url.Parse(p.URL)
-	if err != nil || !nodeID.MatchString(p.ID) || p.ID == "local" || u.Hostname() == "" ||
+	if !nodeID.MatchString(p.ID) || p.ID == "local" {
+		return nil, errors.New("некорректный идентификатор узла")
+	}
+	return ValidateURL(p.URL)
+}
+
+func ValidateURL(address string) (*url.URL, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" ||
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" ||
 		(u.Path != "" && !validation.Path.MatchString(u.Path)) {
 		return nil, errors.New("укажите имя узла и URL панели с её базовым путём")
